@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- AgentWatch Android — v0.1 α scaffold — see RFC 001 §7.3 -->
+<resources>
+    <string name="app_name">AgentWatch</string>
+    <string name="tab_now">Now</string>
+    <string name="tab_history">History</string>
+    <string name="tab_settings">Settings</string>
+    <string name="pair_button">Begin Pairing</string>
+    <string name="default_notification_channel_id">agentwatch_default</string>
+</resources>

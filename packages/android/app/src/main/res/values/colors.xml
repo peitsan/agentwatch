@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- AgentWatch Android — v0.1 α scaffold — see RFC 001 §7.3 -->
+<resources>
+    <color name="light_primary">#6098F4</color>
+    <color name="light_on_primary">#FFFFFF</color>
+    <color name="light_background">#F7F7FB</color>
+    <color name="dark_primary">#8AB4FF</color>
+    <color name="dark_on_primary">#002C71</color>
+    <color name="dark_background">#111318</color>
+</resources>

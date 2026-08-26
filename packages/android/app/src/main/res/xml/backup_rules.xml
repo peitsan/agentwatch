@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- AgentWatch Android — v0.1 α scaffold — see RFC 001 §7.3 -->
+<full-backup-content>
+    <!-- 密钥 / keystore / 私有 shared prefs 排除备份 -->
+    <exclude domain="sharedpref" path="agentwatch_secure.xml" />
+    <exclude domain="database" path="agentwatch.db" />
+</full-backup-content>

@@ -1,0 +1,28 @@
+# AgentWatch Android — v0.1 α scaffold — see RFC 001 §7.3
+# Gradle
+.gradle/
+build/
+local.properties
+
+# Android Studio
+.idea/
+*.iml
+captures/
+.externalNativeBuild/
+.cxx/
+
+# KeyStore 调试凭据
+*.jks
+*.keystore
+
+# Firebase
+google-services.json
+
+# 系统文件
+.DS_Store
+Thumbs.db
+*.swp
+*.bak
+
+# Logs
+*.log
