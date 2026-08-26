@@ -1,0 +1,62 @@
+# AgentWatch relay — v0.1 α scaffold — see RFC 001 §6
+#
+# Docker Compose for Self-host mode. See RFC §6.3 for the deployment shape.
+#
+# Layout:
+#   relay     — the relay Worker (fronted by nginx for TLS + wss upgrade)
+#   coturn    — TURN server, added in v0.2 (LAN-direct fallback). Commented.
+#
+# v0.1 α note: the `relay` image echoes a placeholder and exits. The
+# nginx sidecar is wired so wss upgrade + TLS termination are real, but
+# nothing forwards to a live worker yet.
+
+services:
+  relay:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: agentwatch/relay:0.1.0-alpha
+    container_name: agentwatch-relay
+    restart: unless-stopped
+    ports:
+      - "443:8080"   # exposed via nginx sidecar, see below
+    volumes:
+      - ./certs:/etc/agentwatch/certs:ro
+      - ./data:/var/lib/agentwatch
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+    environment:
+      - AW_RELAY_MODE=self-host
+      - AW_RELAY_DOMAIN=${AW_RELAY_DOMAIN:-relay.example.com}
+      - AW_RELAY_SSO_URL=${AW_RELAY_SSO_URL:-}
+      - AW_RELAY_PUSH_PROVIDER=${AW_RELAY_PUSH_PROVIDER:-}
+      - AW_RELAY_API_KEY=${AW_RELAY_API_KEY:-}
+    networks:
+      - agentwatch-net
+    healthcheck:
+      test: ["CMD-SHELL", "true"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+
+  # ---------------------------------------------------------------------------
+  # coturn — TURN server, v0.2+. Needed once LAN-direct mode (RFC §6.1) needs
+  # NAT traversal for peers on locked-down networks.
+  # ---------------------------------------------------------------------------
+  # coturn:
+  #   image: coturn/coturn:4.6
+  #   container_name: agentwatch-coturn
+  #   restart: unless-stopped
+  #   ports:
+  #     - "3478:3478/tcp"
+  #     - "3478:3478/udp"
+  #     - "49152-49252:49152-49252/udp"
+  #   volumes:
+  #     - ./turn/turnserver.conf:/etc/coturn/turnserver.conf:ro
+  #   networks:
+  #     - agentwatch-net
+  #   profiles: ["lan"]
+
+networks:
+  agentwatch-net:
+    driver: bridge

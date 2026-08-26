@@ -1,0 +1,47 @@
+# AgentWatch relay — v0.1 α scaffold — see RFC 001 §6
+#
+# This wrangler.toml targets the **Cloud (managed) mode** deployment.
+# For Self-host mode see docker/docker-compose.yml + nginx.conf.
+#
+# All values below are placeholders. Do NOT ship to production before v1.0.
+# v1.0 launch checklist (RFC §11.3): three-platform CI green, E2E pass,
+# third-party crypto audit, perf baseline, SAST clean.
+
+name = "agentwatch-relay"
+main = "src/index.ts"
+compatibility_date = "2025-09-01"
+compatibility_flags = ["nodejs_compat"]
+
+# -----------------------------------------------------------------------------
+# Placeholders — replace before first deploy.
+# Real KV / D1 namespaces are intentionally NOT bound in v0.1 α; routes use
+# in-memory mocks so we can iterate on the contract without paying for state.
+# -----------------------------------------------------------------------------
+
+# [[kv_namespaces]]
+# binding = "ROUTE_TABLE"
+# id = "<route-table-kv-id>"
+
+# [[kv_namespaces]]
+# binding = "OFFLINE_CACHE"
+# id = "<offline-cache-kv-id>"
+
+# [[d1_databases]]
+# binding = "AW_DB"
+# database_name = "agentwatch"
+# database_id = "<d1-database-id>"
+
+# -----------------------------------------------------------------------------
+# Environment variables (loaded via `wrangler secret put` for prod).
+# In v0.1 α only the dev defaults below are read.
+# -----------------------------------------------------------------------------
+
+[vars]
+AW_RELAY_MODE = "cloud"
+AW_RELAY_VERSION = "0.1.0-alpha"
+
+# -----------------------------------------------------------------------------
+# Observability — disabled in v0.1 α; enable in v0.2.
+# -----------------------------------------------------------------------------
+# [observability]
+# enabled = true
