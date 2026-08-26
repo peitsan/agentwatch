@@ -8,12 +8,10 @@ rust-version = "1.77"
 
 [lib]
 name = "agentwatch_companion_lib"
-# v0.2 beta: keep both `rlib` (used by the desktop `main.rs` entry point)
-# and `cdylib` (required by the Android `jniLibs` path). The MinGW
-# `export ordinal too large: 100175` error only happens when *also* linking
-# the cdylib into a Windows binary; the Android NDK lld linker has no
-# 64K export cap, so the Android build is fine.
-crate-type = ["rlib", "cdylib"]
+# Only rlib for desktop builds. cdylib is added conditionally in build.rs
+# for Android (the NDK lld linker has no 64K export cap, while MinGW on
+# Windows does). See build.rs for the conditional.
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2.0", features = [] }
