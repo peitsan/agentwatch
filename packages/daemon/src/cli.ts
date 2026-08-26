@@ -198,7 +198,9 @@ program
     await mkdir(configDir, { recursive: true });
 
     const relayUrl = opts.url || `ws://${lanIp()}:8787`;
-    const mgr = new PairingManager({ configDir });
+    const { loadOrCreatePeerId } = await import('./crypto/peer-id.js');
+    const daemonPeerId = await loadOrCreatePeerId(configDir);
+    const mgr = new PairingManager({ configDir, daemonPeerId });
     const p = mgr.initiate(relayUrl);
 
     process.stdout.write('\n');
@@ -207,6 +209,7 @@ program
     process.stdout.write('  ═══════════════════════════════════════════════════\n\n');
 
     process.stdout.write(`  Relay        : ${p.qrJson.relay}\n`);
+    process.stdout.write(`  Daemon peer  : ${p.qrJson.daemon_peer_id}\n`);
     process.stdout.write(`  Pair ID      : ${p.pair_id}\n`);
     process.stdout.write(`  Valid until  : ${new Date(p.expires_at).toLocaleTimeString()}\n\n`);
 

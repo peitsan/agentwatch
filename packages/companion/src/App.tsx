@@ -12,12 +12,14 @@ import { useEffect, useState } from 'react'
 import { Pair } from './components/Pair'
 import { Home } from './components/Home'
 import { Approval } from './components/Approval'
+import { Sessions } from './components/Sessions'
 import { isTauri } from './lib/tauri'
 import { deepLinkBus } from './lib/deepLink'
 import { loadPairedDevice } from './lib/storage'
 import { useApprovalStore } from './store/approvalStore'
+import { useOpencodeStore } from './store/opencodeStore'
 
-type Screen = 'loading' | 'pair' | 'home' | 'approval'
+type Screen = 'loading' | 'pair' | 'home' | 'approval' | 'sessions'
 
 export function App() {
   const [screen, setScreen] = useState<Screen>('loading')
@@ -31,20 +33,24 @@ export function App() {
   const openApproval = useApprovalStore((s) => s.openApproval)
   const closeApproval = useApprovalStore((s) => s.closeApproval)
 
+  const opencodeInit = useOpencodeStore((s) => s.init)
+  const opencodeReset = useOpencodeStore((s) => s.reset)
+
   // 1) On mount: check whether the app is already paired.
   useEffect(() => {
     (async () => {
       const device = await loadPairedDevice()
       if (device) {
         // Paired — start the persistent relay socket that receives
-        // approval requests from MCP/agent side.
+        // approval requests and opencode RPC frames from the daemon.
         setScreen('home')
         start()
+        opencodeInit(device.daemonPeerId)
       } else {
         setScreen('pair')
       }
     })()
-  }, [start])
+  }, [start, opencodeInit])
 
   // 2) Wire up deep-link handler (Tauri event + browser URL fallback).
   useEffect(() => {
@@ -85,12 +91,18 @@ export function App() {
     return (
       <Pair
         deepLinkPayload={pendingPair}
-        onPaired={() => {
+        onPaired={async () => {
+          const device = await loadPairedDevice()
           setScreen('home')
           start()
+          if (device) opencodeInit(device.daemonPeerId)
         }}
       />
     )
+  }
+
+  if (screen === 'sessions') {
+    return <Sessions onBack={() => setScreen('home')} />
   }
 
   if (screen === 'approval' || activeId) {
@@ -115,8 +127,10 @@ export function App() {
         setPendingApprovalId(id)
         setScreen('approval')
       }}
+      onOpenSessions={() => setScreen('sessions')}
       onUnpair={() => {
         stop()
+        opencodeReset()
         setScreen('pair')
       }}
     />

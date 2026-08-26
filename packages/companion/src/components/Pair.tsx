@@ -17,6 +17,7 @@ interface ParsedPair {
   relay: string
   daemonEcdhPub: string
   nonce: string
+  daemonPeerId: string
 }
 
 function parsePayload(url: string): ParsedPair | null {
@@ -47,6 +48,7 @@ function parsePayload(url: string): ParsedPair | null {
       relay: o.relay as string,
       daemonEcdhPub: daemonEcdhPub as string,
       nonce: o.nonce as string,
+      daemonPeerId: (o['daemon_peer_id'] ?? o['daemonPeerId'] ?? '') as string,
     }
   } catch {
     return null
@@ -181,6 +183,7 @@ export function Pair({
         ecdhPub: x.public_b64,
         ed25519Pub: ed.public_b64,
         relayUrl: payload.relay,
+        daemonPeerId: payload.daemonPeerId,
         addedAt: Date.now(),
       })
       setInfo('Paired!')

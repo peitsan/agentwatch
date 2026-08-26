@@ -136,6 +136,9 @@ importers:
         specifier: ^8.18.0
         version: 8.21.3
     devDependencies:
+      '@agentwatch/relay':
+        specifier: workspace:*
+        version: link:../../relay
       '@types/node':
         specifier: ^22.7.0
         version: 22.20.1

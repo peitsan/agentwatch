@@ -10,6 +10,8 @@ export interface PairedDevice {
   ecdhPub: string
   ed25519Pub: string
   relayUrl: string
+  /** Stable daemon peer id — RPC frames to the opencode host go `to` it. */
+  daemonPeerId: string
   addedAt: number
 }
 

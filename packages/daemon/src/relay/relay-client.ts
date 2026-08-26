@@ -6,6 +6,11 @@
 //   register:  { type:'register', peerId, kind:'daemon', publicKey, meta? }
 //   frame:     { v:1, from, to, ts, blob, nonce? }
 // Reconnect uses exponential backoff: 1s/2s/4s/8s/16s/32s/60s.
+//
+// The relay processes inbound messages concurrently and treats `register`
+// as async, so this client waits for the register ack ({ok:true}) before
+// reporting 'connected' — sending frames before the ack races the register
+// and is refused with `unauthorized`.
 
 import { EventEmitter } from 'node:events';
 
@@ -33,7 +38,8 @@ const BACKOFF_SEQ_MS = [1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 60_000] as c
  * v0.2 β: real connection. Opens a wss to the Relay, registers as a
  * daemon peer, then relays encrypted envelopes. Emits:
  *   - 'state'   (RelayState)   — any state transition
- *   - 'message' (WssMessage)   — an inbound envelope from a Companion
+ *   - 'message' ({frame, body}) — an inbound relay frame from a Companion,
+ *                                 with the decoded base64url JSON blob body
  *   - 'route-error' ({status,detail}) — relay rejected a frame we sent
  */
 export class RelayClient extends EventEmitter {
@@ -52,7 +58,7 @@ export class RelayClient extends EventEmitter {
 
   constructor(opts: RelayClientOptions) {
     super({ captureRejections: true });
-    this.url = opts.url;
+    this.url = opts.url ? normalizeWsPath(opts.url) : undefined;
     this.configDir = opts.configDir;
     this.peerId = opts.peerId;
   }
@@ -62,7 +68,7 @@ export class RelayClient extends EventEmitter {
     return this.state;
   }
 
-  /** Open the wss connection. Resolves once the first frame is exchanged. */
+  /** Open the wss connection. Resolves once the relay acks our register. */
   async connect(): Promise<void> {
     if (!this.url) {
       // LAN-only mode: no relay connection required.
@@ -89,28 +95,8 @@ export class RelayClient extends EventEmitter {
         reject(new Error(`relay connect timeout: ${this.url}`));
       }, 10_000);
 
-      ws.on('open', () => {
-        clearTimeout(timer);
-        // Register as a daemon peer. `kind` is fixed; the relay keys the
-        // connection by peerId and refuses spoofed `from` on frames.
-        ws.send(
-          JSON.stringify({
-            type: 'register',
-            peerId: this.peerId,
-            kind: 'daemon',
-            publicKey: '',
-          }),
-        );
-        this.setState({
-          status: 'connected',
-          attempt: 0,
-          nextRetryMs: null,
-          lastError: undefined,
-        });
-        resolve();
-      });
-
       ws.on('message', (raw) => this.onMessage(raw));
+      ws.on('close', () => this.onClose());
       ws.on('error', (err) => {
         this.setState({ lastError: err.message });
         if (this.state.status !== 'connected') {
@@ -118,25 +104,68 @@ export class RelayClient extends EventEmitter {
           reject(err);
         }
       });
-      ws.on('close', () => this.onClose());
+
+      ws.on('open', () => {
+        ws.send(
+          JSON.stringify({
+            type: 'register',
+            peerId: this.peerId,
+            kind: 'daemon',
+            // v0.2 β placeholder — relay requires a non-empty public key.
+            publicKey: 'daemon-v0.2-placeholder',
+            meta: {
+              deviceName: 'agentwatch-daemon',
+              os: process.platform,
+              appVersion: '0.2.0-beta',
+            },
+          }),
+        );
+        // Resolve when the relay acknowledges the register. `onMessage`
+        // (attached above) already decodes frames; the ack is `{ok:true}`.
+        const onAck = (raw: WebSocket.RawData): void => {
+          let v: unknown;
+          try {
+            v = JSON.parse(raw.toString('utf8'));
+          } catch {
+            return;
+          }
+          if (typeof v === 'object' && v !== null && (v as { ok?: boolean }).ok === true) {
+            clearTimeout(timer);
+            ws.removeListener('message', onAck);
+            this.setState({
+              status: 'connected',
+              attempt: 0,
+              nextRetryMs: null,
+              lastError: undefined,
+            });
+            resolve();
+          }
+        };
+        ws.on('message', onAck);
+      });
     });
   }
 
-  /** Send an envelope; queues (in-memory) if not currently connected. */
-  send(_envelope: WssMessage): void {
+  /**
+   * Send an envelope to a peer over the relay. `payload` is a base64url
+   * JSON blob that the recipient decodes. Queues (in-memory) if offline
+   * is left to the caller (v0.3 adds a TTL buffer).
+   */
+  sendFrame(to: string, body: unknown): boolean {
     if (this.ws?.readyState !== WebSocket.OPEN) {
       // TODO(v0.3): enqueue in an in-memory buffer with a 10-minute TTL.
       this.setState({ lastError: 'send while disconnected' });
-      return;
+      return false;
     }
     const frame = {
       v: 1,
       from: this.peerId,
-      to: _envelope.session_id,
+      to,
       ts: Date.now(),
-      blob: _envelope.payload,
+      blob: Buffer.from(JSON.stringify(body), 'utf8').toString('base64url'),
     };
     this.ws.send(JSON.stringify(frame));
+    return true;
   }
 
   private onMessage(raw: WebSocket.RawData): void {
@@ -149,16 +178,20 @@ export class RelayClient extends EventEmitter {
     if (typeof value !== 'object' || value === null) return;
     const v = value as Record<string, unknown>;
 
-    // Relay frame → decrypt envelope later; for now surface raw.
+    // Relay frame → decode the base64url JSON blob body.
     if (v['v'] === 1 && typeof v['blob'] === 'string') {
+      const from = String(v['from'] ?? '');
+      let body: unknown = null;
+      try {
+        body = JSON.parse(Buffer.from(v['blob'], 'base64url').toString('utf8'));
+      } catch {
+        body = { kind: 'unknown', raw: v['blob'] };
+      }
       this.emit('message', {
-        v: 1,
-        type: 'session_event',
-        session_id: String(v['from'] ?? ''),
-        nonce: typeof v['nonce'] === 'string' ? v['nonce'] : '',
-        ts: typeof v['ts'] === 'number' ? v['ts'] : Date.now(),
-        payload: v['blob'],
-      } as WssMessage);
+        frame: { v: 1, from, to: String(v['to'] ?? ''), ts: Number(v['ts']) ?? Date.now(), blob: v['blob'] },
+        body,
+        from,
+      });
       return;
     }
     // Control messages from the relay.
@@ -209,4 +242,10 @@ export class RelayClient extends EventEmitter {
     this.setState({ status: 'stopped', nextRetryMs: null });
     this.removeAllListeners();
   }
+}
+
+/** Ensure the relay URL ends with `/ws` (the wss endpoint's mount path). */
+function normalizeWsPath(url: string): string {
+  const trimmed = url.replace(/\/+$/, '');
+  return trimmed.endsWith('/ws') ? url : `${trimmed}/ws`;
 }

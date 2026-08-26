@@ -48,6 +48,7 @@
     "ws": "^8.18.0"
   },
   "devDependencies": {
+    "@agentwatch/relay": "workspace:*",
     "@types/node": "^22.7.0",
     "@types/qrcode-terminal": "^0.12.2",
     "@types/ws": "^8.5.12",

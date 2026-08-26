@@ -8,9 +8,11 @@ import { useApprovalStore } from '../store/approvalStore'
 
 export function Home({
   onOpenApproval,
+  onOpenSessions,
   onUnpair,
 }: {
   onOpenApproval: (id: string) => void
+  onOpenSessions: () => void
   onUnpair: () => void
 }) {
   const connected = useApprovalStore((s) => s.connected)
@@ -58,6 +60,9 @@ export function Home({
         <p className="muted center">Waiting for approval requests…</p>
       )}
 
+      <button type="button" className="secondary" onClick={onOpenSessions}>
+        opencode sessions
+      </button>
       <button className="danger" onClick={unpair}>Unpair</button>
     </div>
   )

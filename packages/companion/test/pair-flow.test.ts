@@ -47,6 +47,7 @@ interface ParsedPair {
   relay: string
   daemonEcdhPub: string
   nonce: string
+  daemonPeerId: string
 }
 
 function parsePayload(url: string): ParsedPair | null {
@@ -80,6 +81,7 @@ function parsePayload(url: string): ParsedPair | null {
     relay: o['relay'] as string,
     daemonEcdhPub: daemonEcdhPub as string,
     nonce: o['nonce'] as string,
+    daemonPeerId: (o['daemon_peer_id'] ?? o['daemonPeerId'] ?? '') as string,
   }
 }
 
@@ -106,6 +108,7 @@ describe('Pair payload parsing (compatible with daemon PairQrJson)', () => {
   it('decodes the snake_case fields the daemon writes', () => {
     const qrJson = {
       relay: 'ws://10.194.110.91:8787',
+      daemon_peer_id: 'daemon_abc123',
       daemon_ecdh_pub: 'AAAA',
       daemon_ed25519_pub: 'BBBB',
       nonce: 'CCCC',
@@ -117,6 +120,7 @@ describe('Pair payload parsing (compatible with daemon PairQrJson)', () => {
     expect(parsed!.relay).toBe('ws://10.194.110.91:8787')
     expect(parsed!.daemonEcdhPub).toBe('AAAA')
     expect(parsed!.nonce).toBe('CCCC')
+    expect(parsed!.daemonPeerId).toBe('daemon_abc123')
   })
 
   it('also accepts the camelCase variant for v0.1 compatibility', () => {
@@ -196,6 +200,7 @@ describe('Companion pair registration against the real relay', () => {
       ecdhPub: x.public_b64,
       ed25519Pub: ed.public_b64,
       relayUrl: parsed!.relay,
+      daemonPeerId: 'daemon_e2e_peer_id',
       addedAt: Date.now(),
     })
     const loaded = await loadPairedDevice()

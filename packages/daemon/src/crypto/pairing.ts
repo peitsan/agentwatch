@@ -21,6 +21,8 @@ import {
 
 export interface PairingManagerOptions {
   readonly configDir: string;
+  /** Stable daemon peer id (see peer-id.ts); included in the QR. */
+  readonly daemonPeerId?: string;
 }
 
 export interface PairingInitResult extends PairingResult {
@@ -35,6 +37,8 @@ export interface PairingInitResult extends PairingResult {
 /** JSON carried (base64url-encoded) inside the QR's `p` parameter. */
 export interface PairQrJson {
   readonly relay: string;
+  /** Stable daemon peer id — the Companion addresses RPC frames `to` it. */
+  readonly daemon_peer_id: string;
   readonly daemon_ecdh_pub: string; // base64url
   readonly daemon_ed25519_pub: string; // base64url
   readonly nonce: string; // base64url
@@ -44,11 +48,15 @@ export interface PairQrJson {
 export class PairingManager {
   private readonly configDir: string;
   private readonly peersDir: string;
+  private readonly daemonPeerId: string;
   private current: PairingInitResult | null = null;
 
   constructor(opts: PairingManagerOptions) {
     this.configDir = opts.configDir;
     this.peersDir = join(opts.configDir, 'keys', 'peers');
+    // A stable daemon peer id is required so the Companion can address
+    // rpc_request frames to the daemon after pairing.
+    this.daemonPeerId = opts.daemonPeerId ?? 'daemon-unpair';
   }
 
   /**
@@ -67,6 +75,7 @@ export class PairingManager {
 
     const qrJson: PairQrJson = {
       relay: relayUrl,
+      daemon_peer_id: this.daemonPeerId,
       daemon_ecdh_pub: base64Url(x.publicKey),
       daemon_ed25519_pub: base64Url(ed.publicKey),
       nonce: base64Url(nonce),

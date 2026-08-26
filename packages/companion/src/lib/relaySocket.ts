@@ -21,7 +21,7 @@ export class RelaySocket {
   private reconnectAttempt = 0
   private stopped = false
   private registered = false
-  private onMsg: WireHandler = () => {}
+  private onMsg: WireHandler[] = []
   private onState: (s: 'connecting' | 'open' | 'closed' | 'error') => void = () => {}
 
   constructor(
@@ -30,8 +30,9 @@ export class RelaySocket {
     private readonly kind: Kind,
   ) {}
 
+  /** Register a message handler (multiple handlers are supported). */
   onMessage(h: WireHandler) {
-    this.onMsg = h
+    this.onMsg.push(h)
   }
 
   onStateChange(h: (s: 'connecting' | 'open' | 'closed' | 'error') => void) {
@@ -56,9 +57,15 @@ export class RelaySocket {
     return this.registered && this.ws?.readyState === WebSocket.OPEN
   }
 
+  /** Unique peer id this socket registers as. */
+  get peerIdValue(): string {
+    return this.peerId
+  }
+
   close() {
     this.stopped = true
     this.registered = false
+    this.onMsg = []
     this.ws?.close(1000, 'client close')
     this.ws = null
   }
@@ -91,7 +98,15 @@ export class RelaySocket {
         this.onState('open')
         return
       }
-      if (this.registered) this.onMsg(msg)
+      if (this.registered) {
+        for (const h of this.onMsg) {
+          try {
+            h(msg)
+          } catch {
+            // A misbehaving handler must not break delivery to the rest.
+          }
+        }
+      }
     }
     ws.onerror = () => {
       if (!this.registered) this.onState('error')

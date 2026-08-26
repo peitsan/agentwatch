@@ -10,6 +10,8 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { AuditWriter } from './audit/audit-writer.js';
+import { OpencodeClient } from './opencode/opencode-client.js';
+import { OpenCodeBridge } from './opencode/bridge.js';
 import { PairingManager } from './crypto/pairing.js';
 import { PolicyEngine } from './policy/policy-engine.js';
 import { SessionDiscovery } from './discovery/index.js';
@@ -26,6 +28,8 @@ export interface DaemonOptions {
   readonly hookPort?: number;
   /** Relay URL (wss://...). Omit to start in LAN-only mode. */
   readonly relayUrl?: string;
+  /** Base URL of `opencode serve`. Default http://127.0.0.1:4096 */
+  readonly opencodeUrl?: string;
   /** Path to ~/.agentwatch; defaults to platform home. */
   readonly configDir?: string;
   /** Override log level. */
@@ -69,6 +73,8 @@ export interface DaemonComponents {
   readonly policyEngine: PolicyEngine;
   readonly auditWriter: AuditWriter;
   readonly pairing: PairingManager;
+  readonly opencode: OpencodeClient;
+  readonly opencodeBridge?: OpenCodeBridge;
 }
 
 /**
@@ -100,6 +106,11 @@ export function createDaemon(opts: DaemonOptions = {}): DaemonHandle {
     peerId,
   });
   const lanServer = new LanServer({ configDir, peerId });
+  const opencode = new OpencodeClient({ baseUrl: opts.opencodeUrl });
+  const opencodeBridge = new OpenCodeBridge({
+    opencode,
+    relay: relayClient,
+  });
 
   // Wire cross-component events here. Each .on() must have a matching
   // .off() in dispose() (the components themselves own the wiring).
@@ -120,9 +131,16 @@ export function createDaemon(opts: DaemonOptions = {}): DaemonHandle {
     hookServer,
     relayClient,
     lanServer,
+    opencode,
+    opencodeBridge,
   };
 
   let disposed = false;
+  // Wire the opencode bridge to the relay's inbound frames + opencode's
+  // SSE stream. Safe to start before the relay connects — it just
+  // registers listeners and lazily opens SSE.
+  opencodeBridge.start();
+
   const handle: DaemonHandle = {
     components,
 
@@ -136,6 +154,7 @@ export function createDaemon(opts: DaemonOptions = {}): DaemonHandle {
       disposed = true;
       // Order matters: stop accepting work first, then drain queues, then
       // flush audit. Each component's dispose() is idempotent.
+      opencodeBridge.dispose();
       await lanServer.dispose();
       await relayClient.dispose();
       await hookServer.dispose();
@@ -185,11 +204,25 @@ export async function startDaemon(opts: StartDaemonOptions = {}): Promise<void> 
   const configDir = join(homedir(), '.agentwatch');
   await mkdir(configDir, { recursive: true });
 
+  // Stable peer identity (minted + persisted on first boot).
+  const { loadOrCreatePeerId } = await import('./crypto/peer-id.js');
+  const peerId = await loadOrCreatePeerId(configDir);
+
   const handle = createDaemon({
     configDir,
     relayUrl: opts.relayUrl,
     hookPort: opts.hookPort ?? 0,
+    peerId,
   });
+
+  // Dial the relay (if configured) so the Companion can reach the daemon.
+  const relay = handle.components.relayClient;
+  if (opts.relayUrl) {
+    relay.connect().catch((err: unknown) => {
+      // eslint-disable-next-line no-console
+      console.warn(`[agentwatch] relay connection failed: ${(err as Error).message} (will keep retrying)`);
+    });
+  }
 
   // Start the local hook server.
   const port = await handle.components.hookServer.listen();
