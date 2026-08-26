@@ -28,7 +28,7 @@ function parsePayload(url: string): ParsedPair | null {
     const obj = JSON.parse(json)
     return {
       relay: obj.relay,
-      daemonEcdhPub: obj.daemonEcdhPub,
+      daemonEcdhPub: obj.daemon_ecdh_pub ?? obj.daemonEcdhPub,
       nonce: obj.nonce,
     }
   } catch {

@@ -11,6 +11,15 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { PairingManager } from '../../src/crypto/pairing.js';
 import type { PersistedPeer } from '../../src/shared/protocol.js';
 
+/** Base64url (no padding) decode. */
+function base64UrlDecode(s: string): Uint8Array {
+  const b64 = s.replaceAll('-', '+').replaceAll('_', '/').padEnd(Math.ceil(s.length / 4) * 4, '=');
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
 describe('crypto/pairing — v0.1 α surface', () => {
   let workDir: string;
   let mgr: PairingManager;
@@ -45,22 +54,29 @@ describe('crypto/pairing — v0.1 α surface', () => {
     expect(loaded).toBeNull();
   });
 
-  it('initiate() throws in v0.1 α', () => {
-    expect(() =>
-      mgr.initiate({
-        peer_id: 'x',
-        device_name: 'd',
-        os: 'web',
-        pub_x25519: 'AA',
-        pub_ed25519: 'BB',
-        protocol_version: 1,
-      }),
-    ).toThrow(/not implemented in v0\.1 α/);
+  it('initiate() produces a QR payload + 6-digit SAS', () => {
+    const r = mgr.initiate('ws://localhost:8787');
+    expect(r.pair_id).toMatch(/^pair_[0-9a-f]{16}$/);
+    expect(r.sas).toMatch(/^\d{6}$/);
+    expect(r.qrPayload).toMatch(/^agentwatch:\/\/pair\?p=/);
+    // base64url payload decodes to JSON with daemon_ecdh_pub etc.
+    const b64 = r.qrPayload.split('p=')[1]!;
+    const raw = base64UrlDecode(b64);
+    const parsed = JSON.parse(new TextDecoder().decode(raw));
+    expect(parsed.relay).toBe('ws://localhost:8787');
+    expect(parsed.daemon_ecdh_pub).toMatch(/^[A-Za-z0-9_-]+$/);
+    expect(parsed.daemon_ed25519_pub).toMatch(/^[A-Za-z0-9_-]+$/);
+    expect(parsed.nonce).toMatch(/^[A-Za-z0-9_-]+$/);
+    expect(parsed.pair_id).toBe(r.pair_id);
+    // stabilising: same material cannot be reproduced, but the SAS changes
+    // across runs because the key pair is fresh.
+    const r2 = mgr.initiate('ws://localhost:8787');
+    expect(r2.sas).not.toBe(r.sas);
   });
 
-  it('confirm() throws in v0.1 α', async () => {
+  it('confirm() throws in v0.2 β', async () => {
     await expect(mgr.confirm('p', '123456', 'sig')).rejects.toThrow(
-      /not implemented in v0\.1 α/,
+      /not implemented in v0\.2 β/,
     );
   });
 

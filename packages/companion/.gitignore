@@ -1,7 +1,7 @@
 # Rust build artifacts
 target/
-# tauri build auto-generates these schemas
-gen/schemas/
+# tauri build auto-generates the Android Studio project under src-tauri/gen
+src-tauri/gen/
 
 # Frontend build
 dist/

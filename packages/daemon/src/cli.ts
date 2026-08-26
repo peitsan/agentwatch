@@ -8,6 +8,8 @@
 // Run: `pnpm dev` (tsx watch), or `node dist/cli.js` after `pnpm build`.
 
 import { readFileSync } from 'node:fs';
+import { mkdir } from 'node:fs/promises';
+import { homedir, networkInterfaces } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -54,6 +56,21 @@ function notImplemented(name: string): never {
     `agentwatch: command '${name}' is not yet implemented in v0.1 α. See docs/product/agentwatch-rfc-001.md.\n`,
   );
   process.exit(0);
+}
+
+/**
+ * Best-effort LAN IPv4 address used as the default Relay host when the
+ * user did not pass `--url`. Falls back to `127.0.0.1` when nothing
+ * else is found (e.g. machine with only loopback up).
+ */
+function lanIp(): string {
+  const nets = networkInterfaces();
+  for (const addrs of Object.values(nets)) {
+    for (const a of addrs ?? []) {
+      if (a.family === 'IPv4' && !a.internal) return a.address;
+    }
+  }
+  return '127.0.0.1';
 }
 
 const program = new Command();
@@ -123,7 +140,47 @@ program
   .description('Pair a new Companion client. Generates a QR + 6-digit SAS.')
   .option('--reset', 'Drop existing pairing and start fresh.', false)
   .option('--url <relay>', 'Override Relay URL for this pairing only.', '')
-  .action((_opts: { reset?: boolean; url?: string }) => notImplemented('pair'));
+  .action(async (opts: { reset?: boolean; url?: string }) => {
+    const { PairingManager } = await import('./crypto/pairing.js');
+    const qrcodeMod = await import('qrcode-terminal');
+    const qrcode = qrcodeMod.default ?? qrcodeMod;
+
+    const configDir = join(homedir(), '.agentwatch');
+    await mkdir(configDir, { recursive: true });
+
+    const relayUrl = opts.url || `ws://${lanIp()}:8787`;
+    const mgr = new PairingManager({ configDir });
+    const p = mgr.initiate(relayUrl);
+
+    process.stdout.write('\n');
+    process.stdout.write('  ═══════════════════════════════════════════════════\n');
+    process.stdout.write('   AgentWatch — Pair a Companion client (v0.2 β)\n');
+    process.stdout.write('  ═══════════════════════════════════════════════════\n\n');
+
+    process.stdout.write(`  Relay        : ${p.qrJson.relay}\n`);
+    process.stdout.write(`  Pair ID      : ${p.pair_id}\n`);
+    process.stdout.write(`  Valid until  : ${new Date(p.expires_at).toLocaleTimeString()}\n\n`);
+
+    process.stdout.write('  Scan this QR with the AgentWatch Companion app:\n\n');
+    const qrText = p.qrPayload;
+    qrcode.generate(qrText, { small: true }, (qr: string) => process.stdout.write(qr + '\n'));
+    process.stdout.write('\n');
+    process.stdout.write('  Or open/paste on the Companion:  (copy the line below)\n');
+    process.stdout.write('\n');
+    process.stdout.write('  ┌────────────────────────────────────────────────┐\n');
+    process.stdout.write(`  │ ${qrText.padEnd(46).slice(0, 46)} │\n`);
+    process.stdout.write('  └────────────────────────────────────────────────┘\n');
+    process.stdout.write('\n');
+
+    process.stdout.write('  Verify SAS on the Companion screen matches:\n\n');
+    process.stdout.write(`        ██████  ${p.sas}  ██████\n\n`);
+
+    process.stdout.write('  After the Companion confirms, the pair completes.\n');
+    process.stdout.write('  Run `agentwatch status` to check the relay link.\n');
+    process.stdout.write('  ═══════════════════════════════════════════════════\n');
+    process.stdout.write('\n');
+    process.exit(0);
+  });
 
 program
   .command('unpair')
