@@ -1,0 +1,8 @@
+packages:
+  - 'packages/*'
+  - 'relay'
+  # - 'examples/*'  # v0.2 β 加
+allowBuilds:
+  esbuild: false
+  sharp: false
+  workerd: false

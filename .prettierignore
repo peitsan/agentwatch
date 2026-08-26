@@ -1,0 +1,9 @@
+node_modules
+dist
+build
+.next
+.vite
+.turbo
+coverage
+pnpm-lock.yaml
+*.lock
