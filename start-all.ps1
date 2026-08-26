@@ -1,53 +1,51 @@
-# AgentWatch 一键启动脚本
-# 用法：双击 start-all.ps1 或在 PowerShell 里 ./start-all.ps1
+# AgentWatch one-click launcher
+# Usage: ./start-all.ps1   (or double-click in Explorer)
 
 Write-Host "============================================" -ForegroundColor Cyan
-Write-Host "  AgentWatch v0.2 β — 启动" -ForegroundColor Cyan
+Write-Host "  AgentWatch v0.2 beta - Launch" -ForegroundColor Cyan
 Write-Host "============================================" -ForegroundColor Cyan
 Write-Host ""
 
-# 1) 装依赖
-Write-Host "[1/4] 检查依赖..." -ForegroundColor Yellow
+# 1) Install deps
+Write-Host "[1/4] Checking dependencies..." -ForegroundColor Yellow
 if (-not (Test-Path node_modules)) {
     pnpm install
 } else {
-    Write-Host "  依赖已就绪" -ForegroundColor Green
+    Write-Host "  dependencies ready" -ForegroundColor Green
 }
 
-# 2) 装 Claude Code hook（如果 ~/.claude/settings.local.json 没有）
+# 2) Claude Code hook note (informational only)
 Write-Host ""
-Write-Host "[2/4] 配置 Claude Code hook..." -ForegroundColor Yellow
+Write-Host "[2/4] Checking Claude Code config..." -ForegroundColor Yellow
 $claudeSettingsDir = "$env:USERPROFILE\.claude"
 $claudeSettingsFile = "$claudeSettingsDir\settings.local.json"
 if (Test-Path $claudeSettingsFile) {
-    $existing = Get-Content $claudeSettingsFile -Raw | ConvertFrom-Json
-    Write-Host "  已存在 settings.local.json" -ForegroundColor Green
-    Write-Host "  内容: $($existing | ConvertTo-Json -Depth 5)" -ForegroundColor Gray
+    Write-Host "  found settings.local.json" -ForegroundColor Green
 } else {
-    Write-Host "  ⚠️  没找到 Claude Code settings.local.json" -ForegroundColor Red
-    Write-Host "  请先安装 Claude Code: https://docs.anthropic.com/en/docs/claude-code" -ForegroundColor Yellow
-    Write-Host "  继续启动 relay + pwa，您可在启动 daemon 后手动跑 agentwatch pair" -ForegroundColor Yellow
+    Write-Host "  [info] Claude Code settings.local.json not found" -ForegroundColor Yellow
+    Write-Host "  [info] opencode hook is configured automatically by the daemon" -ForegroundColor Yellow
+    Write-Host "  [info] continuing to launch relay + pwa..." -ForegroundColor Yellow
 }
 
-# 3) build
+# 3) Build
 Write-Host ""
-Write-Host "[3/4] 构建项目..." -ForegroundColor Yellow
+Write-Host "[3/4] Building project..." -ForegroundColor Yellow
 pnpm build 2>&1 | Out-Null
-Write-Host "  build 完成" -ForegroundColor Green
+Write-Host "  build done" -ForegroundColor Green
 
-# 4) 启动 3 个服务
+# 4) Launch 3 services
 Write-Host ""
-Write-Host "[4/4] 启动服务（按 Ctrl+C 停止）..." -ForegroundColor Yellow
+Write-Host "[4/4] Starting services (Ctrl+C to stop)..." -ForegroundColor Yellow
 Write-Host "  - Relay:    ws://localhost:8787" -ForegroundColor Magenta
-Write-Host "  - Daemon:   http://127.0.0.1:34721 (随机端口)" -ForegroundColor Green
+Write-Host "  - Daemon:   http://127.0.0.1:<random>" -ForegroundColor Green
 Write-Host "  - PWA:      http://localhost:5173" -ForegroundColor Blue
 Write-Host ""
 
-# 提示
+# Banner
 Write-Host "================================================================" -ForegroundColor Cyan
-Write-Host "  打开浏览器 → http://localhost:5173 → Pair 流程开始" -ForegroundColor White
+Write-Host "  Open browser -> http://localhost:5173 -> Pair flow" -ForegroundColor White
 Write-Host "================================================================" -ForegroundColor Cyan
 Write-Host ""
 
-# 同时启动 3 个服务
+# Launch all 3 services together
 pnpm start:all
