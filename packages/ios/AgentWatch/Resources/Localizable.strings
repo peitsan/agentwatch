@@ -1,0 +1,10 @@
+/* AgentWatch iOS — v0.1 α scaffold — see RFC 001 §7.2
+ Localizable.strings
+ 基础英文字符串，简体中文/繁体由后续 PR 补全。
+*/
+
+"app_name"      = "AgentWatch";
+"tab_now"       = "Now";
+"tab_history"   = "History";
+"tab_settings"  = "Settings";
+"pair_button"   = "Begin Pairing";
