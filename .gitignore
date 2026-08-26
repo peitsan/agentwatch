@@ -1,0 +1,124 @@
+# ===== Node / pnpm =====
+node_modules/
+.pnpm-store/
+.pnpm-debug.log*
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+lerna-debug.log*
+.pnp.*
+.yarn/
+
+# Sub-package lockfiles (root pnpm-lock.yaml is the source of truth)
+**/package-lock.json
+**/yarn.lock
+**/pnpm-lock.yaml
+!pnpm-lock.yaml
+
+# ===== Build outputs =====
+dist/
+build/
+out/
+*.tsbuildinfo
+.next/
+.nuxt/
+.svelte-kit/
+.vite/
+.cache/
+.turbo/
+.turbo-cache/
+
+# ===== Test / Coverage =====
+coverage/
+*.lcov
+.nyc_output/
+test-results/
+playwright-report/
+playwright/.cache/
+__snapshots__/
+
+# ===== Environment / Secrets =====
+.env
+.env.local
+.env.*.local
+.env.development
+.env.production
+.secrets/
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+!certs/.gitkeep
+
+# ===== OS / Editor =====
+.DS_Store
+Thumbs.db
+desktop.ini
+$RECYCLE.BIN/
+*.swp
+*.swo
+*~
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json.example
+.idea/
+*.iml
+*.sublime-project
+*.sublime-workspace
+
+# ===== AgentWatch-specific =====
+# Daemon runtime
+.agentwatch/
+*.agentwatch
+state.json
+policy.local.json
+
+# Logs
+*.log
+logs/
+.pnpm-debug.log*
+
+# iOS / Xcode (relative to packages/)
+packages/ios/Pods/
+packages/ios/build/
+packages/ios/DerivedData/
+packages/ios/*.xcworkspace/xcuserdata/
+packages/ios/*.xcodeproj/xcuserdata/
+packages/ios/*.xcworkspace/xcuserdata/
+packages/ios/AgentWatch.xcodeproj/
+packages/ios/.swiftpm/
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# Android / Gradle (relative to packages/)
+packages/android/.gradle/
+packages/android/build/
+packages/android/app/build/
+packages/android/local.properties
+packages/android/captures/
+packages/android/.idea/
+packages/android/*.iml
+packages/android/app/release/
+packages/android/app/debug/
+packages/android/app/google-services.json
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+
+# Docker
+.docker-volumes/
+data/
+
+# ===== Misc =====
+*.tgz
+*.tar.gz
+*.zip
+*.bak
+*.tmp
+*.orig
+.idea/
+.history/
