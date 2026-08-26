@@ -1,0 +1,44 @@
+[package]
+name = "agentwatch-companion"
+version = "0.2.0-beta"
+description = "AgentWatch Companion - Tauri cross-platform shell"
+authors = ["AgentWatch"]
+edition = "2021"
+rust-version = "1.77"
+
+[lib]
+name = "agentwatch_companion_lib"
+# v0.2 beta desktop-only build: rlib is enough. `cdylib`/`staticlib` are
+# required for the mobile entry point (iOS / Android) but they also make
+# the Windows GNU linker choke on Tauri 2's huge export table
+# (error: export ordinal too large: 100175).
+# v0.3 re-enables them once the Android toolchain is set up and we
+# switch back to the MSVC linker (which has no 64K export limit).
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.0", features = [] }
+
+[dependencies]
+tauri = { version = "2.1", features = [] }
+tauri-plugin-deep-link = "2.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+anyhow = "1"
+thiserror = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+rand = "0.8"
+base64 = "0.22"
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

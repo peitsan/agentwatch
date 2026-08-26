@@ -23,6 +23,7 @@
     "relay": "pnpm --filter @agentwatch/relay dev",
     "daemon": "pnpm --filter @agentwatch/daemon dev",
     "pwa": "pnpm --filter @agentwatch/pwa dev",
+    "companion": "pnpm --filter @agentwatch/companion tauri:dev",
     "start:relay": "pnpm --filter @agentwatch/relay build && pnpm --filter @agentwatch/relay start",
     "start:daemon": "pnpm --filter @agentwatch/daemon build && node packages/daemon/dist/cli.js start",
     "start:pwa": "pnpm --filter @agentwatch/pwa dev",

@@ -7,6 +7,34 @@
 
 ## [Unreleased]
 
+### Added（v0.2 β — Tauri Companion shell）
+
+- **`packages/companion/`** — Tauri 2.x cross-platform shell（intranet-only，无登录）
+  - 5 端代码共享：Windows / macOS / Linux / Android / iOS（同一份 React + Vite 前端）
+  - Rust 后端（`src-tauri/`）：`tauri-plugin-deep-link` 处理 `agentwatch://pair?p=...` URL
+  - 9 个 IPC command：`generate_peer_id` / `generate_x25519_keypair` / `generate_ed25519_keypair` / `store_secret` / `load_secret` / `delete_secret` / `wipe_all` / `relay_rpc_ping`
+  - Keystore 写到 `app_data_dir()/keystore.json`（v0.3 升级 OS keyring）
+  - 前端 React 19 + Vite，3 屏：Pair / Home / Approval
+  - `tauri-plugin-deep-link` 自动注册 `agentwatch://` scheme
+  - Android / iOS / Windows / macOS 完整 icon set 自动生成（`cargo tauri icon`）
+- **Tauri 工具链**（老板机器本机已装好）：
+  - Rust 1.98.0 stable + GNU 工具链（用 w64devkit 的 GCC）
+  - tauri-cli 2.11.4
+  - 占位图标生成器（`scripts/gen-source-icon.cjs`）
+- monorepo 根 `pnpm companion` 一键起 Tauri dev
+- `pnpm-workspace.yaml` 加 `companion/src-tauri` 注释（cargo 管，不归 pnpm 管）
+
+### Notes
+
+- **Crypto 占位**：`x25519_pub_from_seed` 和 `ed25519_keypair_from_seed` 在 `commands.rs` 返回零（v0.3 接 `x25519-dalek` + `ed25519-dalek`）
+- **Android SDK 还没装**（需要 ~1.5h + ~10GB），`tauri android dev` 留给 v0.3；目前只跑桌面端
+- **iOS** 需要 macOS，Windows 上不能构建 iOS
+- **FCM / APNs 推送**：v0.2 β 还是 Web Push（PWA），native 推送 v0.3
+
+---
+
+## [Unreleased]
+
 ### Added（v0.2 β — 真实后端实现）
 
 - **daemon 真实实现**：

@@ -1,0 +1,12 @@
+# Rust build artifacts
+target/
+# tauri build auto-generates these schemas
+gen/schemas/
+
+# Frontend build
+dist/
+node_modules/
+.tsbuild/
+
+# Logs
+*.log

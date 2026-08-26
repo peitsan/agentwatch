@@ -1,6 +1,8 @@
 packages:
   - 'packages/*'
   - 'relay'
+  # Tauri shells live under packages/*/src-tauri and are managed by cargo,
+  # not pnpm. The JS package is in packages/<name>/.
   # - 'examples/*'  # v0.2 β 加
 allowBuilds:
   esbuild: false
