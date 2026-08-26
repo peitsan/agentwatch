@@ -1,6 +1,6 @@
 {
   "name": "@agentwatch/relay",
-  "version": "0.1.0-alpha",
+  "version": "0.2.0-beta",
   "private": true,
   "type": "module",
   "description": "AgentWatch relay — Cloudflare Workers (Cloud) + Node 22 / Docker (Self-host) — see RFC 001 §6",
@@ -9,16 +9,23 @@
     "node": ">=22"
   },
   "scripts": {
-    "dev": "wrangler dev",
+    "dev": "tsx watch src/server.ts",
+    "start": "node dist/server.js",
+    "build": "tsc -p tsconfig.build.json",
     "deploy": "wrangler deploy",
     "test": "vitest run",
     "test:watch": "vitest",
-    "lint": "echo 'lint: not configured in v0.1 alpha'",
-    "typecheck": "tsc --noEmit"
+    "lint": "echo 'lint: not configured in v0.2 beta'",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.build.json"
   },
-  "dependencies": {},
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20250901.0",
+    "@types/node": "^22.7.0",
+    "@types/ws": "^8.5.12",
+    "tsx": "^4.19.0",
     "typescript": "^5.6.0",
     "vitest": "^2.1.0",
     "wrangler": "^3.80.0"

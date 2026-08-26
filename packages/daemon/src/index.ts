@@ -1,15 +1,13 @@
-// AgentWatch daemon — v0.1 α scaffold — see RFC 001 §5
+// AgentWatch daemon — v0.2 β — see RFC 001 §5
 // Top-level daemon factory. Wires together the per-component singletons
 // (hook-server, discovery, session-manager, relay-client, policy-engine,
 // audit-writer) and exposes them as a single DaemonHandle with a reversible
 // dispose() so the process can shut down cleanly on SIGTERM.
-//
-// v0.1 α STATUS: this file is a structural placeholder. Each component is
-// instantiated with a stub that throws on use, so the process can boot
-// far enough to respond to `agentwatch status` / `agentwatch doctor`, but
-// no real protocol work is performed. Real wiring lands in v0.2 β.
 
 import { EventEmitter } from 'node:events';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 
 import { AuditWriter } from './audit/audit-writer.js';
 import { PairingManager } from './crypto/pairing.js';
@@ -167,3 +165,88 @@ export type {
   PersistedPeer,
 } from './shared/protocol.js';
 export { PROTOCOL_VERSION } from './shared/protocol.js';
+
+/**
+ * Options for {@link startDaemon}. v0.2 β simplified — we just need
+ * a way to know which relay to dial and whether to fork.
+ */
+export interface StartDaemonOptions {
+  readonly lan?: boolean;
+  readonly relayUrl?: string;
+  readonly foreground?: boolean;
+  readonly hookPort?: number;
+}
+
+/**
+ * Boot the daemon and stay running until SIGTERM. Writes the PID to
+ * `~/.agentwatch/daemon.pid` and logs lifecycle to stdout.
+ */
+export async function startDaemon(opts: StartDaemonOptions = {}): Promise<void> {
+  const configDir = join(homedir(), '.agentwatch');
+  await mkdir(configDir, { recursive: true });
+
+  const handle = createDaemon({
+    configDir,
+    relayUrl: opts.relayUrl,
+    hookPort: opts.hookPort ?? 0,
+  });
+
+  // Start the local hook server.
+  const port = await handle.components.hookServer.listen();
+  const pidFile = join(configDir, 'daemon.pid');
+  await writeFile(pidFile, String(process.pid), 'utf8');
+
+  // Register the opencode hook if opencode is installed. This wires
+  // the AgentWatch approval plugin into ~/.opencode/plugins so every
+  // risky tool run is gated behind remote approval.
+  const { OpencodeAdapter, OPENCODE_DIR } = await import('./adapter/opencode.js');
+  const opencodeAdapter = new OpencodeAdapter(homedir());
+  const hookUrl = `http://127.0.0.1:${port}/permission`;
+  try {
+    await opencodeAdapter.registerHook(hookUrl);
+    // eslint-disable-next-line no-console
+    console.log(`[agentwatch] opencode hook installed → ${OPENCODE_DIR}/plugins/agentwatch.ts`);
+    // eslint-disable-next-line no-console
+    console.log(`[agentwatch] opencode hook URL: ${hookUrl}`);
+  } catch (err) {
+    // eslint-disable-next-line no-console
+    console.warn(`[agentwatch] could not install opencode hook: ${(err as Error).message}`);
+  }
+
+  // Print a useful boot banner.
+  // eslint-disable-next-line no-console
+  console.log(`[agentwatch] v0.2 β daemon started`);
+  // eslint-disable-next-line no-console
+  console.log(`[agentwatch] hook server: http://127.0.0.1:${port}`);
+  // eslint-disable-next-line no-console
+  console.log(`[agentwatch] config: ${configDir}`);
+  // eslint-disable-next-line no-console
+  console.log(`[agentwatch] pid: ${process.pid}  (written to ${pidFile})`);
+  if (opts.relayUrl) {
+    // eslint-disable-next-line no-console
+    console.log(`[agentwatch] relay: ${opts.relayUrl}`);
+  } else {
+    // eslint-disable-next-line no-console
+    console.log(`[agentwatch] relay: (not connected — Companion link is LAN-only in v0.2 β)`);
+  }
+  // eslint-disable-next-line no-console
+  console.log(`[agentwatch] listening for Coding Agent hooks...`);
+  // eslint-disable-next-line no-console
+  console.log(`[agentwatch] try: curl -X POST http://127.0.0.1:${port}/simulate -H 'content-type: application/json' -d '{"command":"npm install","tool":"Bash"}'`);
+
+  // Wire SIGTERM / SIGINT for graceful shutdown.
+  const shutdown = async (signal: string) => {
+    // eslint-disable-next-line no-console
+    console.log(`\n[agentwatch] received ${signal}, shutting down...`);
+    await handle.dispose();
+    // best-effort: remove pid file
+    const fs = await import('node:fs/promises');
+    await fs.unlink(pidFile).catch(() => undefined);
+    process.exit(0);
+  };
+  process.on('SIGTERM', () => void shutdown('SIGTERM'));
+  process.on('SIGINT', () => void shutdown('SIGINT'));
+
+  // Park forever; the event loop keeps the process alive.
+  await new Promise(() => undefined);
+}

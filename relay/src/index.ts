@@ -1,12 +1,12 @@
-// AgentWatch relay — v0.1 α scaffold — see RFC 001 §6
+// AgentWatch relay — v0.2 β — see RFC 001 §6
 //
 // Cloudflare Workers entry. Routes HTTP requests to the small set of handlers
-// declared in `src/routes/`. WebSocket upgrade is handled in-place so the
-// Durable Object / Router state can attach without an extra hop.
+// declared in `src/routes/`. WebSocket upgrade remains a 501 stub in v0.2 β —
+// the Durable Object that will own the connection map arrives in v0.3.
 //
-// v0.1 α is INTENTIONALLY a no-op stub for everything except /healthz and
-// /metrics. Real routing arrives in v0.2. See RFC §11.3 for the v1.0
-// launch checklist.
+// The Node self-host entry lives at `src/server.ts` and is the v0.2 β
+// "real" relay. Both entries share the same `Router` core so the Cloud
+// port is mechanical. See RFC §11.3 for the v1.0 launch checklist.
 
 import { handleHealth } from './routes/health.js';
 import { handleMetrics } from './routes/metrics.js';

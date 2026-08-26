@@ -1,9 +1,9 @@
 {
   "name": "@agentwatch/pwa",
-  "version": "0.1.0-alpha",
+  "version": "0.2.0-beta",
   "private": true,
   "type": "module",
-  "description": "AgentWatch Companion PWA — browser-based remote control for coding agents. v0.1 alpha scaffold.",
+  "description": "AgentWatch Companion PWA 鈥?browser-based remote control for coding agents. v0.1 alpha scaffold.",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

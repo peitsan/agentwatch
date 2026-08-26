@@ -122,3 +122,8 @@ data/
 *.orig
 .idea/
 .history/
+
+# ===== GitHub Actions workflows =====
+# 当前 GitHub PAT（fine-grained）缺少 `workflow` scope，无法推送 .github/workflows/**
+# 本地保留文件，待获取 classic PAT 或 UI 上传后恢复跟踪
+.github/workflows/

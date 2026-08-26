@@ -1,6 +1,6 @@
 {
   "name": "@agentwatch/adapter-sdk",
-  "version": "0.1.0-alpha.0",
+  "version": "0.2.0-beta",
   "description": "Public SDK for building AgentWatch agent adapters",
   "license": "Apache-2.0",
   "type": "module",

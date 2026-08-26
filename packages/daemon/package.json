@@ -1,8 +1,8 @@
 {
   "name": "@agentwatch/daemon",
-  "version": "0.1.0-alpha.0",
+  "version": "0.2.0-beta",
   "private": true,
-  "description": "AgentWatch daemon — discover Coding Agent sessions, intercept permission hooks, bridge to Companion clients via Relay/LAN. v0.1 α scaffold.",
+  "description": "AgentWatch daemon 鈥?discover Coding Agent sessions, intercept permission hooks, bridge to Companion clients via Relay/LAN. v0.1 伪 scaffold.",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",

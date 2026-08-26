@@ -1,6 +1,6 @@
 {
   "name": "agentwatch",
-  "version": "0.1.0-alpha.0",
+  "version": "0.2.0-beta",
   "private": true,
   "description": "Coding Agent remote co-pilot — 离开工位也能审批、接手、追溯 AI 编程代理的关键操作",
   "license": "Apache-2.0",
@@ -19,7 +19,14 @@
     "clean": "pnpm -r exec rm -rf dist node_modules .turbo",
     "format": "prettier --write \"**/*.{ts,tsx,js,jsx,json,md,yml,yaml}\"",
     "format:check": "prettier --check \"**/*.{ts,tsx,js,jsx,json,md,yml,yaml}\"",
-    "prepare": "husky || true"
+    "prepare": "husky || true",
+    "relay": "pnpm --filter @agentwatch/relay dev",
+    "daemon": "pnpm --filter @agentwatch/daemon dev",
+    "pwa": "pnpm --filter @agentwatch/pwa dev",
+    "start:relay": "pnpm --filter @agentwatch/relay build && pnpm --filter @agentwatch/relay start",
+    "start:daemon": "pnpm --filter @agentwatch/daemon build && node packages/daemon/dist/cli.js start",
+    "start:pwa": "pnpm --filter @agentwatch/pwa dev",
+    "start:all": "concurrently -k -n relay,daemon,pwa -c blue,green,magenta \"pnpm relay\" \"pnpm daemon\" \"pnpm pwa\""
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
@@ -30,7 +37,8 @@
     "@typescript-eslint/eslint-plugin": "^8.0.0",
     "vitest": "^2.1.0",
     "husky": "^9.0.0",
-    "lint-staged": "^15.0.0"
+    "lint-staged": "^15.0.0",
+    "concurrently": "^9.0.0"
   },
   "lint-staged": {
     "*.{ts,tsx,js,jsx}": ["eslint --fix", "prettier --write"],

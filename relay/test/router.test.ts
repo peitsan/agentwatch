@@ -1,9 +1,9 @@
-// AgentWatch relay — v0.1 α scaffold — see RFC 001 §6
+// AgentWatch relay — v0.2 β — see RFC 001 §6
 //
-// Router unit tests. v0.1 α covers the four documented outcomes of
-// `Router.route()`: delivered, cached, unknown_peer, rate_limited. Real
-// concurrency tests (multiple senders, evictions) land with the Durable
-// Object port in v0.2.
+// Router unit tests. v0.2 β covers the four documented outcomes of
+// `Router.route()`: delivered, cached, unknown_peer, rate_limited —
+// plus the new `drainOfflineCache()` path that fires when a peer
+// reconnects.
 
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
@@ -18,14 +18,19 @@ import type { WssRelayMessage } from '../src/types.js';
 
 const TEN_MIN_MS = 10 * 60 * 1000;
 
-function makeFrame(from: string, to: string, blob = 'AA=='): WssRelayMessage {
-  return { v: 1, from, to, ts: 1700000000, blob };
+function makeFrame(from: string, to: string, blob = 'AA==', ts = 1700000000): WssRelayMessage {
+  return { v: 1, from, to, ts, blob };
 }
 
 class MockConn implements ConnectionHandle {
   sent: WssRelayMessage[] = [];
+  failNext = false;
   constructor(readonly peerId: string) {}
   async send(frame: WssRelayMessage): Promise<void> {
+    if (this.failNext) {
+      this.failNext = false;
+      throw new Error('mock send failure');
+    }
     this.sent.push(frame);
   }
   async close(_reason: string): Promise<void> {
@@ -33,35 +38,46 @@ class MockConn implements ConnectionHandle {
   }
 }
 
-function makeDeps(): { deps: RouterDeps; registry: InMemorySessionRegistry; cache: InMemoryOfflineCache; connections: Map<string, MockConn> } {
+function makeDeps(): {
+  deps: RouterDeps;
+  registry: InMemorySessionRegistry;
+  cache: InMemoryOfflineCache;
+  connectionRegistry: Map<string, MockConn>;
+} {
   const registry = new InMemorySessionRegistry();
   const cache = new InMemoryOfflineCache();
-  const connections = new Map<string, MockConn>();
+  const connectionRegistry = new Map<string, MockConn>();
   const limiter = new TokenBucketRateLimiter({ refillPerSec: 100, capacity: 100 });
   return {
-    deps: { registry, cache, limiter, connections, cacheTtlMs: TEN_MIN_MS },
+    deps: { registry, cache, limiter, connectionRegistry, cacheTtlMs: TEN_MIN_MS },
     registry,
     cache,
-    connections,
+    connectionRegistry,
   };
 }
 
 describe('Router', () => {
   let registry: InMemorySessionRegistry;
   let cache: InMemoryOfflineCache;
-  let connections: Map<string, MockConn>;
+  let connectionRegistry: Map<string, MockConn>;
   let router: Router;
 
   beforeEach(() => {
-    ({ registry, cache, connections } = makeDeps());
-    router = new Router({ registry, cache, limiter: new TokenBucketRateLimiter({ refillPerSec: 100, capacity: 100 }), connections, cacheTtlMs: TEN_MIN_MS });
+    ({ registry, cache, connectionRegistry } = makeDeps());
+    router = new Router({
+      registry,
+      cache,
+      limiter: new TokenBucketRateLimiter({ refillPerSec: 100, capacity: 100 }),
+      connectionRegistry,
+      cacheTtlMs: TEN_MIN_MS,
+    });
   });
 
   it('forwards a frame when the recipient is online', async () => {
     registry.register('d1', { peerId: 'd1', publicKey: 'pk-d', kind: 'daemon', lastSeen: 1 });
     registry.register('c1', { peerId: 'c1', publicKey: 'pk-c', kind: 'companion', lastSeen: 1 });
     const conn = new MockConn('c1');
-    connections.set('c1', conn);
+    connectionRegistry.set('c1', conn);
 
     const result = await router.route(makeFrame('d1', 'c1', 'blob-1'));
 
@@ -95,7 +111,7 @@ describe('Router', () => {
       registry,
       cache,
       limiter: tightLimiter,
-      connections,
+      connectionRegistry,
       cacheTtlMs: TEN_MIN_MS,
     });
 
@@ -104,5 +120,60 @@ describe('Router', () => {
 
     expect(first.status).not.toBe('rate_limited');
     expect(second.status).toBe('rate_limited');
+  });
+
+  it('echoes nonce through to the recipient', async () => {
+    registry.register('d1', { peerId: 'd1', publicKey: 'pk-d', kind: 'daemon', lastSeen: 1 });
+    registry.register('c1', { peerId: 'c1', publicKey: 'pk-c', kind: 'companion', lastSeen: 1 });
+    const conn = new MockConn('c1');
+    connectionRegistry.set('c1', conn);
+
+    const result = await router.route({ v: 1, from: 'd1', to: 'c1', ts: 1, blob: 'AA==', nonce: 'n-7' });
+    expect(result.status).toBe('delivered');
+    expect(conn.sent[0]?.nonce).toBe('n-7');
+  });
+
+  it('drains offline cache when a peer reconnects', async () => {
+    registry.register('d1', { peerId: 'd1', publicKey: 'pk-d', kind: 'daemon', lastSeen: 1 });
+    registry.register('c1', { peerId: 'c1', publicKey: 'pk-c', kind: 'companion', lastSeen: 1 });
+
+    // Two frames buffered while c1 was offline.
+    await router.route(makeFrame('d1', 'c1', 'b-1', 100));
+    await router.route(makeFrame('d1', 'c1', 'b-2', 101));
+
+    // c1 reconnects.
+    const conn = new MockConn('c1');
+    connectionRegistry.set('c1', conn);
+
+    const delivered = await router.drainOfflineCache('c1');
+    expect(delivered).toBe(2);
+    expect(conn.sent.map((f) => f.blob)).toEqual(['b-1', 'b-2']);
+    expect(await cache.retrieve('c1')).toEqual([]);
+  });
+
+  it('drainOfflineCache is a no-op when the peer is still offline', async () => {
+    await cache.put('c1', makeFrame('d1', 'c1', 'orphan'), TEN_MIN_MS);
+    const delivered = await router.drainOfflineCache('c1');
+    expect(delivered).toBe(0);
+    // The orphan is still in the cache.
+    const buf = await cache.retrieve('c1');
+    expect(buf).toHaveLength(1);
+  });
+
+  it('drainOfflineCache stops on first send failure and re-queues', async () => {
+    registry.register('c1', { peerId: 'c1', publicKey: 'pk-c', kind: 'companion', lastSeen: 1 });
+    await cache.put('c1', makeFrame('d1', 'c1', 'a', 1), TEN_MIN_MS);
+    await cache.put('c1', makeFrame('d1', 'c1', 'b', 2), TEN_MIN_MS);
+    await cache.put('c1', makeFrame('d1', 'c1', 'c', 3), TEN_MIN_MS);
+
+    const conn = new MockConn('c1');
+    conn.failNext = true; // first send() throws
+    connectionRegistry.set('c1', conn);
+
+    const delivered = await router.drainOfflineCache('c1');
+    expect(delivered).toBe(0);
+    // The remaining two frames must still be cached.
+    const buf = await cache.retrieve('c1');
+    expect(buf.map((f) => f.blob)).toEqual(['a', 'b', 'c']);
   });
 });

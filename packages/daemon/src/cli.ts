@@ -75,20 +75,35 @@ program
   .option('--lan', 'Start in LAN-only mode (Bonjour discovery, no Relay).')
   .option('--relay-url <url>', 'Use a self-hosted Relay (wss://...).', '')
   .option('--foreground', 'Run in the foreground (do not fork).', false)
-  .action((opts: { lan?: boolean; relayUrl: string; foreground?: boolean }) => {
-    notImplemented(
-      opts.lan
-        ? 'start --lan'
-        : opts.relayUrl
-          ? `start --relay-url ${opts.relayUrl}`
-          : 'start',
-    );
+  .action(async (opts: { lan?: boolean; relayUrl: string; foreground?: boolean }) => {
+    const { startDaemon } = await import('./index.js');
+    await startDaemon({
+      lan: opts.lan,
+      relayUrl: opts.relayUrl || undefined,
+      foreground: opts.foreground,
+    });
   });
 
 program
   .command('stop')
   .description('Stop the running daemon.')
-  .action(() => notImplemented('stop'));
+  .action(async () => {
+    const fs = await import('node:fs/promises');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const pidFile = path.join(os.homedir(), '.agentwatch', 'daemon.pid');
+    try {
+      const pidStr = await fs.readFile(pidFile, 'utf8');
+      const pid = parseInt(pidStr, 10);
+      if (Number.isFinite(pid)) {
+        process.kill(pid, 'SIGTERM');
+        console.log(`Sent SIGTERM to daemon PID ${pid}`);
+      }
+      await fs.unlink(pidFile).catch(() => undefined);
+    } catch (err) {
+      console.error(`Could not stop daemon: ${(err as Error).message}`);
+    }
+  });
 
 program
   .command('restart')

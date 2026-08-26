@@ -1,8 +1,8 @@
-// AgentWatch relay — v0.1 α scaffold — see RFC 001 §6
+// AgentWatch relay — v0.2 β — see RFC 001 §6
 //
 // Shared types for the relay. These mirror the wire protocol from RFC §6.2 and
-// the peer model from §3.2 / §4.2. Implementation in v0.1 α is intentionally
-// minimal — full validation and canonicalization arrives in v1.0.
+// the peer model from §3.2 / §4.2. Implementation in v0.2 β stays minimal —
+// full validation and canonicalization arrives in v1.0.
 
 // ---------------------------------------------------------------------------
 // Deployment mode
@@ -72,6 +72,10 @@ export interface RegisterResponse {
 /**
  * One wss frame. `blob` is opaque base64 ciphertext — the relay NEVER decodes
  * it (RFC §6.4). Frame ordering is not guaranteed by the relay.
+ *
+ * `nonce` is optional in v0.2 β — the relay only echoes it back so the
+ * sender can de-duplicate or correlate. The Cloud build (v0.3) will use it
+ * for replay defense.
  */
 export interface WssRelayMessage {
   v: 1;
@@ -79,6 +83,7 @@ export interface WssRelayMessage {
   to: PeerId;
   ts: number;
   blob: string;
+  nonce?: string;
 }
 
 // ---------------------------------------------------------------------------

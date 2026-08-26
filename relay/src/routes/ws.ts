@@ -1,15 +1,16 @@
-// AgentWatch relay — v0.1 α scaffold — see RFC 001 §6
+// AgentWatch relay — v0.2 β — see RFC 001 §6
 //
-// GET /ws — WebSocket upgrade endpoint. v0.1 α is a hard placeholder:
-// the worker does not yet maintain peer→connection state (that needs
-// Durable Objects, planned for v0.2). Returning a 501 keeps the surface
-// area stable so Daemon / Companion can already exercise the path.
+// GET /ws — WebSocket upgrade endpoint. The Node self-host build
+// (`src/server.ts`) handles the upgrade for real; the Cloudflare Workers
+// build still returns 501 because Durable Objects (the Cloud-side
+// connection map) are not yet wired. v0.3 will implement this with a
+// `WebSocketPair` + Durable Object stub.
 
 /**
- * Handle a WebSocket upgrade. In v0.1 α we do NOT complete the upgrade;
- * we return 501 with a body explaining the state of play. The response is
- * JSON (not text/plain) so the client can deserialize it like every other
- * error response.
+ * Handle a WebSocket upgrade. v0.2 β Cloud build: returns 501 with a
+ * body explaining the state of play. The response is JSON (not
+ * text/plain) so the client can deserialize it like every other error
+ * response.
  */
 export function handleWsUpgrade(
   _request: Request,
@@ -19,7 +20,7 @@ export function handleWsUpgrade(
   const body = JSON.stringify({
     ok: false,
     code: 'not_implemented',
-    message: 'WebSocket relay not yet implemented in v0.1 α',
+    message: 'Cloud wss relay pending Durable Objects in v0.3; use the Node self-host entry today',
   });
   return new Response(body, {
     status: 501,

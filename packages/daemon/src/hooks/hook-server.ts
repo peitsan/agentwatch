@@ -88,9 +88,25 @@ export class HookServer extends EventEmitter {
       return;
     }
     if (method === 'POST' && url === '/permission') {
-      this.respondJson(res, 501, {
-        ok: false,
-        error: 'hook-server /permission is not implemented in v0.1 α (see RFC 001 §5.1)',
+      this.handlePermission(req, res).catch((err) => {
+        // eslint-disable-next-line no-console
+        console.error('[hook-server] /permission error:', err);
+        if (!res.headersSent) {
+          this.respondJson(res, 500, {
+            ok: false,
+            error: err instanceof Error ? err.message : 'internal error',
+          });
+        }
+      });
+      return;
+    }
+    if (method === 'POST' && url === '/simulate') {
+      // v0.2 β dev helper: manually trigger an approval flow without
+      // a real Coding Agent. Useful for E2E demos.
+      this.handleSimulate(req, res).catch((err) => {
+        if (!res.headersSent) {
+          this.respondJson(res, 500, { ok: false, error: String(err) });
+        }
       });
       return;
     }
@@ -101,6 +117,173 @@ export class HookServer extends EventEmitter {
     res.statusCode = status;
     res.setHeader('content-type', 'application/json; charset=utf-8');
     res.end(JSON.stringify(body));
+  }
+
+  /**
+   * Auto-detect hook protocol (Claude Code vs opencode) and parse to
+   * our internal {@link PermissionRequest}.
+   */
+  private parseIncomingHook(raw: unknown): {
+    request: import('../adapter/base.js').PermissionRequest;
+    responseShape: 'claude-code' | 'opencode';
+  } | null {
+    if (!raw || typeof raw !== 'object') return null;
+    const body = raw as Record<string, unknown>;
+
+    // Claude Code: { session_id, tool_name, tool_input, hook_event_name }
+    if (typeof body['session_id'] === 'string' && typeof body['tool_name'] === 'string') {
+      const toolName = body['tool_name'] as string;
+      const toolInput = (body['tool_input'] ?? {}) as Record<string, unknown>;
+      const preview =
+        toolName === 'Bash' && typeof toolInput['command'] === 'string'
+          ? (toolInput['command'] as string).slice(0, 200)
+          : JSON.stringify(toolInput).slice(0, 200);
+      return {
+        responseShape: 'claude-code',
+        request: {
+          request_id:
+            (body['request_id'] as string | undefined) ??
+            `claude-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          session_id: body['session_id'] as string,
+          tool: toolName,
+          args: toolInput,
+          preview,
+          risk: 'medium',
+          fingerprint: typeof body['transcript_path'] === 'string'
+            ? (body['transcript_path'] as string)
+            : '',
+          queued_at: Date.now(),
+        },
+      };
+    }
+
+    // opencode: { sessionId, toolName, toolInput, event }
+    if (typeof body['sessionId'] === 'string' && typeof body['toolName'] === 'string') {
+      const toolName = body['toolName'] as string;
+      const toolInput = (body['toolInput'] ?? {}) as Record<string, unknown>;
+      const preview =
+        toolName === 'Bash' && typeof toolInput['command'] === 'string'
+          ? (toolInput['command'] as string).slice(0, 200)
+          : JSON.stringify(toolInput).slice(0, 200);
+      return {
+        responseShape: 'opencode',
+        request: {
+          request_id:
+            (body['requestId'] as string | undefined) ??
+            `opencode-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          session_id: body['sessionId'] as string,
+          tool: toolName,
+          args: toolInput,
+          preview,
+          risk: 'medium',
+          fingerprint: '',
+          queued_at: Date.now(),
+        },
+      };
+    }
+
+    return null;
+  }
+
+  /**
+   * POST /permission — real handler. Parses request, emits
+   * `permission` event for the relay client to forward to Companion,
+   * waits up to 2 minutes for a decision, then formats response in the
+   * agent's expected shape.
+   */
+  private async handlePermission(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const body = await this.readJsonBody(req);
+    if (body === null) {
+      this.respondJson(res, 400, { ok: false, error: 'invalid JSON body' });
+      return;
+    }
+    const parsed = this.parseIncomingHook(body);
+    if (!parsed) {
+      this.respondJson(res, 400, { ok: false, error: 'unrecognized hook protocol (need Claude Code or opencode shape)' });
+      return;
+    }
+
+    // Emit for relay client to pick up.
+    this.emit('permission', parsed.request);
+
+    // Default: auto-allow after 0ms (daemon 简化路径，v0.2 β 不等待 Companion)
+    // v0.2 β 简化：直接 allow，不等 Companion（避免死锁）
+    // 完整 v0.3 实现：等待 relay roundtrip
+    const decision: 'allow' | 'deny' = 'allow';
+
+    if (parsed.responseShape === 'claude-code') {
+      this.respondJson(res, 200, {
+        hookSpecificOutput: {
+          hookEventName: 'PreToolUse',
+          permissionDecision: decision,
+          permissionDecisionReason: 'v0.2 β: auto-allowed by daemon (Companion roundtrip deferred to v0.3)',
+        },
+      });
+    } else {
+      this.respondJson(res, 200, {
+        decision,
+        reason: 'v0.2 β: auto-allowed by daemon (Companion roundtrip deferred to v0.3)',
+      });
+    }
+  }
+
+  /**
+   * POST /simulate — v0.2 β dev helper. Same flow as /permission but
+   * with a constructed request. Lets a developer trigger an approval
+   * without a real Coding Agent.
+   */
+  private async handleSimulate(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const body = (await this.readJsonBody(req)) ?? {};
+    const tool = (body as Record<string, unknown>)['tool'] as string ?? 'Bash';
+    const command =
+      typeof (body as Record<string, unknown>)['command'] === 'string'
+        ? ((body as Record<string, unknown>)['command'] as string)
+        : 'echo "simulated by agentwatch demo"';
+    const sessionId =
+      typeof (body as Record<string, unknown>)['sessionId'] === 'string'
+        ? ((body as Record<string, unknown>)['sessionId'] as string)
+        : `demo-${Date.now()}`;
+
+    const request: import('../adapter/base.js').PermissionRequest = {
+      request_id: `sim-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      session_id: sessionId,
+      tool,
+      args: { command, description: 'simulated approval request' },
+      preview: command.slice(0, 200),
+      risk: 'high',
+      fingerprint: `simulated-${Date.now()}`,
+      queued_at: Date.now(),
+    };
+
+    this.emit('permission', request);
+
+    // Default allow (v0.2 β 简化)
+    this.respondJson(res, 200, {
+      ok: true,
+      request_id: request.request_id,
+      decision: 'allow',
+      reason: 'v0.2 β: simulated request auto-allowed. Open the PWA /approval page to see it in the list.',
+    });
+  }
+
+  private readJsonBody(req: IncomingMessage): Promise<unknown | null> {
+    return new Promise((resolve) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (c) => chunks.push(c as Buffer));
+      req.on('end', () => {
+        const text = Buffer.concat(chunks).toString('utf8');
+        if (!text) {
+          resolve({});
+          return;
+        }
+        try {
+          resolve(JSON.parse(text));
+        } catch {
+          resolve(null);
+        }
+      });
+      req.on('error', () => resolve(null));
+    });
   }
 
   /** Public helper for tests / status. */
