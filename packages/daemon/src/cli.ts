@@ -91,12 +91,15 @@ program
   .description('Start the daemon (default: managed Relay; --lan for LAN-only; --relay-url for self-hosted).')
   .option('--lan', 'Start in LAN-only mode (Bonjour discovery, no Relay).')
   .option('--relay-url <url>', 'Use a self-hosted Relay (wss://...).', '')
+  .option('--hook-port <n>', 'Fixed hook-server port (default 59777).', '59777')
   .option('--foreground', 'Run in the foreground (do not fork).', false)
-  .action(async (opts: { lan?: boolean; relayUrl: string; foreground?: boolean }) => {
+  .action(async (opts: { lan?: boolean; relayUrl: string; hookPort?: string; foreground?: boolean }) => {
     const { startDaemon } = await import('./index.js');
+    const hookPort = Number.parseInt(opts.hookPort ?? '59777', 10);
     await startDaemon({
       lan: opts.lan,
       relayUrl: opts.relayUrl || undefined,
+      hookPort: Number.isFinite(hookPort) ? hookPort : 59777,
       foreground: opts.foreground,
     });
   });

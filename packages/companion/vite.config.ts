@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite'
+﻿import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { resolve } from 'node:path'
 
@@ -11,7 +11,7 @@ export default defineConfig({
   server: {
     port: 5174,
     strictPort: true,
-    host: '127.0.0.1',
+    host: '0.0.0.0',
     // Tauri expects a fixed dev URL
     hmr: { host: 'localhost', port: 5175 },
     watch: {

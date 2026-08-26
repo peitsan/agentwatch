@@ -6,13 +6,14 @@
 
 import { EventEmitter } from 'node:events';
 import { mkdir, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { homedir, networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 
 import { AuditWriter } from './audit/audit-writer.js';
 import { OpencodeClient } from './opencode/opencode-client.js';
 import { OpenCodeBridge } from './opencode/bridge.js';
 import { PairingManager } from './crypto/pairing.js';
+import type { PairConfirmPayload } from './crypto/pairing.js';
 import { PolicyEngine } from './policy/policy-engine.js';
 import { SessionDiscovery } from './discovery/index.js';
 import { SessionManager } from './sessions/session-manager.js';
@@ -78,6 +79,48 @@ export interface DaemonComponents {
 }
 
 /**
+ * Best-effort LAN IPv4 address used as the default Relay host when the
+ * user did not pass --url. Falls back to 127.0.0.1 when nothing else is
+ * found (e.g. machine with only loopback up).
+ */
+function lanIp(): string {
+  const nets = networkInterfaces();
+  for (const addrs of Object.values(nets)) {
+    for (const a of addrs ?? []) {
+      if (a.family === 'IPv4' && !a.internal) return a.address;
+    }
+  }
+  return '127.0.0.1';
+}
+
+/**
+ * Read the persisted paired peers from keys/peers/*.json. Returns an
+ * empty array when none (or the dir is missing).
+ */
+async function pairStatusPeers(configDir: string): Promise<Array<{ peer_id: string; paired_at: number }>> {
+  const { readdir, readFile } = await import('node:fs/promises');
+  const { join } = await import('node:path');
+  const dir = join(configDir, 'keys', 'peers');
+  let files: string[];
+  try {
+    files = await readdir(dir);
+  } catch {
+    return [];
+  }
+  const out: Array<{ peer_id: string; paired_at: number }> = [];
+  for (const f of files.filter((x) => x.endsWith('.json'))) {
+    try {
+      const raw = await readFile(join(dir, f), 'utf8');
+      const peer = JSON.parse(raw) as { peer_id?: string; paired_at?: number };
+      if (peer.peer_id) out.push({ peer_id: peer.peer_id, paired_at: peer.paired_at ?? Date.now() });
+    } catch {
+      // skip unreadable peer files
+    }
+  }
+  return out;
+}
+
+/**
  * Boot the AgentWatch daemon. v0.1 α returns a handle whose components
  * are live but inert; {@link DaemonHandle.dispose} always succeeds.
  */
@@ -92,13 +135,37 @@ export function createDaemon(opts: DaemonOptions = {}): DaemonHandle {
 
   const auditWriter = new AuditWriter({ configDir });
   const policyEngine = new PolicyEngine({ configDir });
-  const pairing = new PairingManager({ configDir });
+  const pairing = new PairingManager({ configDir, daemonPeerId: peerId });
   const sessionManager = new SessionManager({ configDir });
   const discovery = new SessionDiscovery({ configDir });
   const hookServer = new HookServer({
     host: opts.hookHost ?? '127.0.0.1',
     port: opts.hookPort ?? 0,
     configDir,
+    pairQrProvider: async () => {
+      // Fresh pair payload each call (initiate() is re-runnable).
+      const relayUrl = opts.relayUrl ?? `ws://${lanIp()}:8787`;
+      const init = pairing.initiate(relayUrl);
+      return {
+        qrPayload: init.qrPayload,
+        sas: init.sas,
+        relay: init.qrJson.relay,
+        daemon_peer_id: init.qrJson.daemon_peer_id,
+      };
+    },
+    pairStatusProvider: async () => {
+      // First persisted peer (if any) tells the webui the phone is bound.
+      try {
+        const peers = await pairStatusPeers(opts.configDir ?? '.agentwatch');
+        if (peers.length > 0) {
+          const first = peers[0]!;
+          return { paired: true, peer_id: first.peer_id, paired_at: first.paired_at };
+        }
+      } catch {
+        // fall through
+      }
+      return { paired: false };
+    },
   });
   const relayClient = new RelayClient({
     url: opts.relayUrl,
@@ -141,6 +208,34 @@ export function createDaemon(opts: DaemonOptions = {}): DaemonHandle {
   // registers listeners and lazily opens SSE.
   opencodeBridge.start();
 
+  // Pairing confirmations from the Companion arrive as relay frames of
+  // kind 'pair_confirm' addressed to this daemon. Verify + persist them.
+  const handlePairConfirm = async (payload: unknown): Promise<void> => {
+    const body = payload as { body?: unknown; from?: string };
+    const msg = body?.body as { kind?: string } | null;
+    if (!msg || msg.kind !== 'pair_confirm') return;
+    try {
+      const peer = await pairing.confirm(msg as unknown as PairConfirmPayload);
+      // eslint-disable-next-line no-console
+      console.log(`[agentwatch] paired with ${peer.peer_id} (${peer.pub_ed25519.slice(0, 8)}…)`);
+      relayClient.sendFrame(body.from ?? peer.peer_id, {
+        kind: 'pair_confirm_ack',
+        ok: true,
+        peer_id: peer.peer_id,
+        paired_at: peer.paired_at,
+      });
+    } catch (err) {
+      // eslint-disable-next-line no-console
+      console.warn(`[agentwatch] pair_confirm rejected: ${(err as Error).message}`);
+      relayClient.sendFrame(body.from ?? '', {
+        kind: 'pair_confirm_ack',
+        ok: false,
+        error: (err as Error).message,
+      });
+    }
+  };
+  relayClient.on('message', handlePairConfirm);
+
   const handle: DaemonHandle = {
     components,
 
@@ -155,6 +250,7 @@ export function createDaemon(opts: DaemonOptions = {}): DaemonHandle {
       // Order matters: stop accepting work first, then drain queues, then
       // flush audit. Each component's dispose() is idempotent.
       opencodeBridge.dispose();
+      relayClient.off('message', handlePairConfirm);
       await lanServer.dispose();
       await relayClient.dispose();
       await hookServer.dispose();

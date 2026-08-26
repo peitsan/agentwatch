@@ -13,11 +13,31 @@ import { dirname, join } from 'node:path';
 
 import type { PairingResult, PersistedPeer } from '../shared/protocol.js';
 import {
+  canonicalJson,
   generateEd25519KeyPair,
   generateX25519KeyPair,
   hkdf,
   randomBytes,
+  verifyEd25519,
 } from './crypto-engine.js';
+
+/**
+ * Companion → daemon confirmation over the relay. Sent after the
+ * Companion stored its own keys and opened its relay socket.
+ */
+export interface PairConfirmPayload {
+  readonly kind: 'pair_confirm';
+  readonly pair_id: string;
+  readonly companion_peer_id: string;
+  readonly companion_ecdh_pub: string;
+  readonly companion_ed25519_pub: string;
+  /** The daemon nonce from the QR (proves the Companion scanned THIS session). */
+  readonly nonce: string;
+  /** The 6-digit SAS the user visually verified on both screens. */
+  readonly sas: string;
+  /** Canonical-JSON smessage signature by the Companion's Ed25519 key. */
+  readonly sig: string;
+}
 
 export interface PairingManagerOptions {
   readonly configDir: string;
@@ -109,14 +129,71 @@ export class PairingManager {
     return result;
   }
 
-  // TODO(v0.2): verify companion's Ed25519 signature over the daemon
-  // challenge, compare user-confirmed SAS, persist peer keys.
-  async confirm(
-    _pairId: string,
-    _sas: string,
-    _companionSig: string,
-  ): Promise<PersistedPeer> {
-    throw new Error('PairingManager.confirm: not implemented in v0.2 β (see RFC 001 §4.3)');
+  /**
+   * Verify + persist a Companion's pairing confirmation.
+   *
+   * Checks, in order:
+   *   1. a pairing session is in progress and `pair_id` matches it,
+   *   2. the Companion echoes the daemon nonce from the QR (it scanned
+   *      THIS session — replay of an older QR is rejected),
+   *   3. the SAS matches the one the daemon displayed (visual MITM check),
+   *   4. the Ed25519 signature over the canonical JSON payload verifies
+   *      under the Companion's public key (proves key possession).
+   *
+   * On success the peer is persisted to keys/peers/<peer_id>.json and the
+   * in-memory pairing session is cleared.
+   */
+  async confirm(payload: PairConfirmPayload): Promise<PersistedPeer> {
+    const cur = this.current;
+    if (!cur) {
+      throw new Error('pairing.confirm: no pairing session in progress (run `agentwatch pair`)');
+    }
+    if (payload.kind !== 'pair_confirm') {
+      throw new Error(`pairing.confirm: unexpected kind '${String(payload.kind)}'`);
+    }
+    if (payload.pair_id !== cur.qrJson.pair_id) {
+      throw new Error('pairing.confirm: pair_id does not match the active session');
+    }
+    if (payload.nonce !== cur.qrJson.nonce) {
+      throw new Error('pairing.confirm: nonce mismatch (stale/foreign QR)');
+    }
+    if (payload.sas !== cur.sas) {
+      throw new Error('pairing.confirm: SAS mismatch — visual check failed');
+    }
+    const peerId = payload.companion_peer_id;
+    const ecdhPub = payload.companion_ecdh_pub;
+    const edPub = payload.companion_ed25519_pub;
+    if (!peerId || !ecdhPub || !edPub) {
+      throw new Error('pairing.confirm: missing companion identity fields');
+    }
+
+    // Reconstruct the canonical-JSON message the Companion signed.
+    const message = canonicalJson({
+      pair_id: payload.pair_id,
+      companion_peer_id: peerId,
+      companion_ecdh_pub: ecdhPub,
+      companion_ed25519_pub: edPub,
+      nonce: payload.nonce,
+    });
+    const sig = base64UrlToBytes(payload.sig);
+    const edPubBytes = base64UrlToBytes(edPub);
+    if (!verifyEd25519(new TextEncoder().encode(message), sig, edPubBytes)) {
+      throw new Error('pairing.confirm: Ed25519 signature verification failed');
+    }
+
+    const now = Date.now();
+    const peer: PersistedPeer = {
+      peer_id: peerId,
+      device_name: payload.companion_peer_id, // v0.2: no separate device label
+      os: 'android',
+      pub_x25519: ecdhPub,
+      pub_ed25519: edPub,
+      paired_at: now,
+      last_seen_at: now,
+    };
+    await this.persistToConfig(peer);
+    this.current = null; // pairing session consumed
+    return peer;
   }
 
   /** Write {@link PersistedPeer} to keys/peers/<peer_id>.json (mode 0600). */
@@ -152,6 +229,15 @@ function base64Url(bytes: Uint8Array): string {
   let s = '';
   for (const b of bytes) s += String.fromCharCode(b);
   return btoa(s).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+}
+
+/** Decode a base64url string to bytes. */
+function base64UrlToBytes(input: string): Uint8Array {
+  const b64 = input.replaceAll('-', '+').replaceAll('_', '/') + '='.repeat((4 - (input.length % 4)) % 4);
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
+  return out;
 }
 
 /** Encode the pairing JSON as `agentwatch://pair?p=<base64url>`. */

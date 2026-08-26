@@ -25,6 +25,25 @@ export interface HookServerOptions {
   readonly host: string;
   readonly port: number;
   readonly configDir: string;
+  /**
+   * Called for `GET /pair-qr` — returns the JSON the Companion webui
+   * needs to render a pairing QR. `undefined` disables the endpoint.
+   */
+  readonly pairQrProvider?: () => Promise<{
+    qrPayload: string;
+    sas: string;
+    relay: string;
+    daemon_peer_id: string;
+  }> | null;
+  /**
+   * Called for `GET /pair-status` — whether a Companion has paired with
+   * this daemon and, if so, its peer id. `undefined` disables the endpoint.
+   */
+  readonly pairStatusProvider?: () => Promise<{
+    paired: boolean;
+    peer_id?: string;
+    paired_at?: number;
+  }> | null;
 }
 
 export interface PermissionEvent {
@@ -45,12 +64,16 @@ export class HookServer extends EventEmitter {
 
   private server: Server | null = null;
   private boundPort: number | null = null;
+  private readonly pairQrProvider?: HookServerOptions['pairQrProvider'];
+  private readonly pairStatusProvider?: HookServerOptions['pairStatusProvider'];
 
   constructor(opts: HookServerOptions) {
     super({ captureRejections: true });
     this.host = opts.host;
     this.port = opts.port;
     this.configDir = opts.configDir;
+    this.pairQrProvider = opts.pairQrProvider;
+    this.pairStatusProvider = opts.pairStatusProvider;
   }
 
   /** Start listening; resolves to the actual bound port. */
@@ -87,6 +110,28 @@ export class HookServer extends EventEmitter {
       });
       return;
     }
+    if (method === 'GET' && url === '/pair-qr') {
+      this.handlePairQr(res).catch((err) => {
+        if (!res.headersSent) {
+          this.respondJson(res, 500, {
+            ok: false,
+            error: err instanceof Error ? err.message : 'internal error',
+          });
+        }
+      });
+      return;
+    }
+    if (method === 'GET' && url === '/pair-status') {
+      this.handlePairStatus(res).catch((err) => {
+        if (!res.headersSent) {
+          this.respondJson(res, 500, {
+            ok: false,
+            error: err instanceof Error ? err.message : 'internal error',
+          });
+        }
+      });
+      return;
+    }
     if (method === 'POST' && url === '/permission') {
       this.handlePermission(req, res).catch((err) => {
         // eslint-disable-next-line no-console
@@ -116,7 +161,40 @@ export class HookServer extends EventEmitter {
   private respondJson(res: ServerResponse, status: number, body: unknown): void {
     res.statusCode = status;
     res.setHeader('content-type', 'application/json; charset=utf-8');
+    // Allow the Companion webui (vite dev on :5174, or the PWA) to fetch
+    // /pair-qr cross-origin.
+    res.setHeader('access-control-allow-origin', '*');
+    res.setHeader('access-control-allow-methods', 'GET, POST, OPTIONS');
+    res.setHeader('access-control-allow-headers', 'content-type');
     res.end(JSON.stringify(body));
+  }
+
+  /** GET /pair-qr — emit the JSON needed to render a pairing QR. */
+  private async handlePairQr(res: ServerResponse): Promise<void> {
+    if (!this.pairQrProvider) {
+      this.respondJson(res, 404, { ok: false, error: '/pair-qr not enabled (no provider)' });
+      return;
+    }
+    const data = await this.pairQrProvider();
+    if (!data) {
+      this.respondJson(res, 404, { ok: false, error: 'pairing unavailable' });
+      return;
+    }
+    this.respondJson(res, 200, { ok: true, ...data });
+  }
+
+  /** GET /pair-status — has a Companion paired with this daemon? */
+  private async handlePairStatus(res: ServerResponse): Promise<void> {
+    if (!this.pairStatusProvider) {
+      this.respondJson(res, 404, { ok: false, error: '/pair-status not enabled' });
+      return;
+    }
+    const data = await this.pairStatusProvider();
+    if (!data) {
+      this.respondJson(res, 500, { ok: false, error: 'pair-status unavailable' });
+      return;
+    }
+    this.respondJson(res, 200, { ok: true, ...data });
   }
 
   /**

@@ -378,3 +378,43 @@ pre {
 .evt-session {
   font-size: 11px;
 }
+
+/* ---------- Pair: show daemon QR ---------- */
+
+.row {
+  display: flex;
+  gap: 8px;
+}
+
+.row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.pair-qr-display {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  background: #fff;
+  border-radius: 12px;
+  padding: 12px;
+}
+
+.pair-qr-display img {
+  width: 100%;
+  max-width: 320px;
+  image-rendering: pixelated;
+}
+
+.pair-qr-display .sas {
+  margin: 0;
+  color: #111;
+  font-size: 15px;
+}
+
+.pair-qr-display .sas strong {
+  letter-spacing: 0.15em;
+  color: #0a7a1a;
+}
