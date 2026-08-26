@@ -1,0 +1,190 @@
+#!/usr/bin/env node
+// AgentWatch daemon — v0.1 α scaffold — see RFC 001 §6, PRD §6.2
+// `agentwatch` CLI entry point. Every command is a stub in v0.1 α that
+// prints a "not yet implemented" banner and exits 0; the binary itself
+// is real (version is read from package.json) so the install / upgrade
+// path can be smoke-tested before the real implementations land in v0.2 β.
+//
+// Run: `pnpm dev` (tsx watch), or `node dist/cli.js` after `pnpm build`.
+
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { Command } from 'commander';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+
+/**
+ * Resolve the daemon's own package.json. Works both when run from
+ * `dist/cli.js` (production) and from `src/cli.ts` (tsx dev).
+ */
+function loadPackageVersion(): string {
+  const candidates = [
+    join(__dirname, '..', 'package.json'), // dist/cli.js → daemon/package.json
+    join(__dirname, '..', '..', 'package.json'), // fallback: monorepo root
+  ];
+  for (const p of candidates) {
+    try {
+      const raw = readFileSync(p, 'utf8');
+      const parsed: unknown = JSON.parse(raw);
+      if (
+        typeof parsed === 'object' &&
+        parsed !== null &&
+        'name' in parsed &&
+        (parsed as { name: string }).name === '@agentwatch/daemon' &&
+        'version' in parsed
+      ) {
+        const v = (parsed as { version: unknown }).version;
+        if (typeof v === 'string') return v;
+      }
+    } catch {
+      // try next candidate
+    }
+  }
+  return '0.0.0-unknown';
+}
+
+const VERSION = loadPackageVersion();
+
+/** Banner printed for any not-yet-implemented command. */
+function notImplemented(name: string): never {
+  // Single line keeps log greppable; humans read the README.
+  process.stdout.write(
+    `agentwatch: command '${name}' is not yet implemented in v0.1 α. See docs/product/agentwatch-rfc-001.md.\n`,
+  );
+  process.exit(0);
+}
+
+const program = new Command();
+
+program
+  .name('agentwatch')
+  .description(
+    'AgentWatch daemon CLI — discover Coding Agent sessions, route permission requests to a Companion client. v0.1 α scaffold.',
+  )
+  .version(VERSION, '--version', 'Print daemon version and exit')
+  .helpOption('--help', 'Print command help')
+  .showHelpAfterError(true);
+
+// --- Lifecycle -------------------------------------------------------------
+
+program
+  .command('start')
+  .description('Start the daemon (default: managed Relay; --lan for LAN-only; --relay-url for self-hosted).')
+  .option('--lan', 'Start in LAN-only mode (Bonjour discovery, no Relay).')
+  .option('--relay-url <url>', 'Use a self-hosted Relay (wss://...).', '')
+  .option('--foreground', 'Run in the foreground (do not fork).', false)
+  .action((opts: { lan?: boolean; relayUrl: string; foreground?: boolean }) => {
+    notImplemented(
+      opts.lan
+        ? 'start --lan'
+        : opts.relayUrl
+          ? `start --relay-url ${opts.relayUrl}`
+          : 'start',
+    );
+  });
+
+program
+  .command('stop')
+  .description('Stop the running daemon.')
+  .action(() => notImplemented('stop'));
+
+program
+  .command('restart')
+  .description('Restart the daemon with the previously used options.')
+  .action(() => notImplemented('restart'));
+
+program
+  .command('status')
+  .description('Print daemon status as JSON (pid, uptime, components, sessions).')
+  .option('--json', 'Output machine-readable JSON (default).', true)
+  .action(() => notImplemented('status'));
+
+// --- Pairing ---------------------------------------------------------------
+
+program
+  .command('pair')
+  .description('Pair a new Companion client. Generates a QR + 6-digit SAS.')
+  .option('--reset', 'Drop existing pairing and start fresh.', false)
+  .option('--url <relay>', 'Override Relay URL for this pairing only.', '')
+  .action((_opts: { reset?: boolean; url?: string }) => notImplemented('pair'));
+
+program
+  .command('unpair')
+  .description('Remove all paired Companion clients.')
+  .option('--peer <peerId>', 'Unpair a single peer by id.')
+  .action(() => notImplemented('unpair'));
+
+// --- Sessions & history ----------------------------------------------------
+
+program
+  .command('sessions')
+  .description('List all currently known Coding Agent sessions.')
+  .option('--all', 'Include terminated sessions.', false)
+  .action(() => notImplemented('sessions'));
+
+program
+  .command('history <id>')
+  .description('Export the approval/decision history for a session as JSONL.')
+  .option('--out <file>', 'Write to file instead of stdout.', '')
+  .action((_id: string, _opts: { out?: string }) => notImplemented('history'));
+
+// --- Safety ----------------------------------------------------------------
+
+program
+  .command('panic')
+  .description('EMERGENCY: terminate all Coding Agent processes within 3s.')
+  .option('--reason <text>', 'Optional human-readable reason recorded in audit log.')
+  .action(() => notImplemented('panic'));
+
+program
+  .command('policy')
+  .description('View or edit the local risk policy (default: opens $EDITOR).')
+  .option('--show', 'Print current policy as JSON.', false)
+  .option('--set <json>', 'Replace policy from a JSON string.')
+  .action(() => notImplemented('policy'));
+
+// --- Observability ---------------------------------------------------------
+
+program
+  .command('logs')
+  .description('Stream daemon logs (default: last 100 lines; -f to follow).')
+  .option('-f, --follow', 'Follow log output (like tail -f).', false)
+  .option('-n, --lines <n>', 'Number of lines to show initially.', '100')
+  .action(() => notImplemented('logs'));
+
+program
+  .command('doctor')
+  .description('Run diagnostics: network, dependencies, permissions, hook registration.')
+  .action(() => notImplemented('doctor'));
+
+// --- Hidden / meta ---------------------------------------------------------
+
+program
+  .command('version')
+  .description('Print daemon version (alias for --version).')
+  .action(() => {
+    process.stdout.write(`${VERSION}\n`);
+    process.exit(0);
+  });
+
+program
+  .command('help')
+  .description('Print this help text.')
+  .action(() => {
+    program.outputHelp();
+    process.exit(0);
+  });
+
+// Default: if user types `agentwatch` with no subcommand, show help.
+program.action(() => {
+  program.outputHelp();
+  process.exit(0);
+});
+
+program.parseAsync(process.argv).catch((err: unknown) => {
+  const msg = err instanceof Error ? err.message : String(err);
+  process.stderr.write(`agentwatch: fatal: ${msg}\n`);
+  process.exit(1);
+});
