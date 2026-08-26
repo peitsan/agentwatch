@@ -1,0 +1,102 @@
+# AgentWatch Dependabot — v0.1 α — see RFC 001 §11.3
+version: 2
+
+updates:
+  # ----------------------------------------------------------------
+  # npm (root + packages/*)
+  # ----------------------------------------------------------------
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      # Monday 09:00 UTC+8 ≈ 01:00 UTC
+      day: monday
+      time: '01:00'
+      timezone: 'Asia/Shanghai'
+    labels:
+      - dependencies
+    open-pull-requests-limit: 5
+    groups:
+      production-dependencies:
+        dependency-type: production
+        patterns:
+          - '@agentwatch/*'
+          - '@noble/*'
+          - 'libsodium*'
+          - 'tweetnacl*'
+      development-dependencies:
+        dependency-type: development
+        patterns:
+          - 'typescript'
+          - 'vitest'
+          - '@types/*'
+          - 'eslint*'
+          - 'prettier'
+          - 'tsx'
+          - 'tsup'
+    ignore:
+      # Don't auto-bump major versions of crypto libraries
+      - dependency-name: '@noble/*'
+        update-types: ['version-update:semver-major']
+      - dependency-name: 'libsodium-wrappers*'
+        update-types: ['version-update:semver-major']
+    # v0.1 α: groups are placeholders; v0.2 β locks the patterns to actual packages
+    commit-message:
+      prefix: 'chore(deps)'
+      prefix-development: 'chore(deps-dev)'
+      include: 'scope'
+
+  # ----------------------------------------------------------------
+  # GitHub Actions
+  # ----------------------------------------------------------------
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: '01:00'
+      timezone: 'Asia/Shanghai'
+    labels:
+      - dependencies
+    open-pull-requests-limit: 3
+    groups:
+      actions:
+        patterns:
+          - '*'
+    commit-message:
+      prefix: 'ci'
+
+  # ----------------------------------------------------------------
+  # Docker (Relay image base)
+  # ----------------------------------------------------------------
+  - package-ecosystem: docker
+    directory: /relay/docker
+    schedule:
+      interval: weekly
+      day: monday
+      time: '01:00'
+      timezone: 'Asia/Shanghai'
+    labels:
+      - dependencies
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: 'ci(docker)'
+    # v0.1 α: /relay/docker does not exist yet (relay Dockerfile lands in v0.2 β);
+    #         Dependabot will report a warning until then.
+
+  # ----------------------------------------------------------------
+  # pip — Python adapter SDK (v0.2 β, disabled)
+  # ----------------------------------------------------------------
+  # - package-ecosystem: pip
+  #   directory: /packages/adapter-sdk/python
+  #   schedule:
+  #     interval: weekly
+  #     day: monday
+  #     time: '01:00'
+  #     timezone: 'Asia/Shanghai'
+  #   labels:
+  #     - dependencies
+  #   open-pull-requests-limit: 3
+  #   commit-message:
+  #     prefix: 'ci(python)'
+  #   # v0.2 β: enable when @agentwatch/agent-adapter-sdk python bindings land

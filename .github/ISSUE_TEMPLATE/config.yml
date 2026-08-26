@@ -1,0 +1,13 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 💬 GitHub Discussions
+    url: https://github.com/peitsan/agentwatch/discussions
+    about: 一般问题、想法、show and tell。Bug 请用 bug 模板,功能请求用 feature 模板。
+
+  - name: 📖 Documentation
+    url: https://github.com/peitsan/agentwatch/tree/main/docs
+    about: 读 RFC 001、PRD、MRD 寻找答案;再考虑开 Issue。
+
+  - name: 🔐 Report Security Issue
+    url: https://github.com/peitsan/agentwatch/security/advisories/new
+    about: 私密披露安全漏洞。**不要** 在公开 Issue 中写漏洞细节。

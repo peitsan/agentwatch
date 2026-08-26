@@ -1,0 +1,132 @@
+# AgentWatch GitHub Labels — v0.1 α
+# Apply once with:
+#   gh label sync -f .github/labels.yml
+#   (requires `gh auth login` and `repo` scope)
+#
+# Categories: type, priority, area, status, security/misc
+# Naming convention: <category>/<value> for sub-categorized labels.
+# Color palette inspired by GitHub Primer to stay readable on dark theme.
+
+- name: bug
+  color: 'd73a4a'
+  description: 'Something isn''t working — confirmed defect.'
+
+- name: feature
+  color: 'a2eeef'
+  description: 'New user-facing capability or significant enhancement.'
+
+- name: documentation
+  color: '0075ca'
+  description: 'Improvements or additions to documentation only.'
+
+- name: refactor
+  color: 'cfd3d7'
+  description: 'Code change that neither fixes a bug nor adds a feature.'
+
+- name: test
+  color: 'bfd4f2'
+  description: 'Adding missing tests or correcting existing tests.'
+
+# ----------------------------------------------------------------
+# Priority
+# ----------------------------------------------------------------
+- name: priority/critical
+  color: 'b60205'
+  description: 'P0 — must fix now; blocks release; security / data loss risk.'
+
+- name: priority/high
+  color: 'd93f0b'
+  description: 'P1 — should be in current milestone.'
+
+- name: priority/medium
+  color: 'fbca04'
+  description: 'P2 — default priority for normal work.'
+
+- name: priority/low
+  color: 'fef2c0'
+  description: 'P3 — nice-to-have, backlog fodder.'
+
+# ----------------------------------------------------------------
+# Area (component ownership)
+# ----------------------------------------------------------------
+- name: area/daemon
+  color: '1d76db'
+  description: 'Cross-platform Coding Agent sidecar (Node 22).'
+
+- name: area/pwa
+  color: '5319e7'
+  description: 'PWA Companion web client.'
+
+- name: area/ios
+  color: 'c5def5'
+  description: 'iOS Companion app.'
+
+- name: area/android
+  color: '3a8edb'
+  description: 'Android Companion app.'
+
+- name: area/relay
+  color: '006b75'
+  description: 'Self-hostable Relay server (Docker).'
+
+- name: area/docs
+  color: '0e8a16'
+  description: 'RFC / PRD / MRD / tutorials / README.'
+
+- name: area/crypto
+  color: 'b084cc'
+  description: 'Cryptography, pairing protocol, key management.'
+
+- name: area/ci
+  color: '7057ff'
+  description: 'CI/CD, GitHub Actions, Dependabot, release pipeline.'
+
+# ----------------------------------------------------------------
+# Status (workflow state, not priority)
+# ----------------------------------------------------------------
+- name: status/needs-triage
+  color: 'ededed'
+  description: 'Awaiting maintainer review and prioritization.'
+
+- name: status/in-progress
+  color: 'fef2c0'
+  description: 'Someone is actively working on this.'
+
+- name: status/blocked
+  color: 'b60205'
+  description: 'Cannot proceed — external dependency or design decision needed.'
+
+- name: status/wontfix
+  color: 'ffffff'
+  description: 'Maintainer has decided not to address this. See comment for rationale.'
+
+- name: status/duplicate
+  color: 'cfd3d7'
+  description: 'Already reported elsewhere — closing in favor of canonical issue.'
+
+- name: status/good-first-issue
+  color: '7057ff'
+  description: 'Suitable for first-time contributors. Mentorship available.'
+
+# ----------------------------------------------------------------
+# Security & misc
+# ----------------------------------------------------------------
+- name: security
+  color: 'b60205'
+  description: 'Security-relevant. See SECURITY.md for private disclosure process.'
+
+- name: dependencies
+  color: '0366d6'
+  description: 'Pull requests that update a dependency file (Dependabot).'
+
+- name: help wanted
+  color: '008672'
+  description: 'Maintainer explicitly requests community contribution.'
+
+- name: breaking-change
+  color: 'b60205'
+  description: 'Includes API/CLI/protocol breaking change. Migration guide required.'
+
+- name: v0.1-alpha
+  color: 'e99695'
+  description: 'Scoped to the v0.1 α milestone.'

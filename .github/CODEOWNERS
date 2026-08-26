@@ -1,0 +1,46 @@
+# AgentWatch CODEOWNERS — v0.1 α
+# v0.1 α: only @peitsan is on the team; co-owners for sensitive paths are
+# placeholders that v1.0 will replace once the relevant roles are filled.
+# Format: https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
+
+# Default owner for everything
+*                                       @peitsan
+
+# Documentation & RFCs
+/docs/                                  @peitsan
+*.md                                    @peitsan
+
+# Daemon (cross-platform Coding Agent sidecar)
+/packages/daemon/                       @peitsan
+
+# Crypto — currently sole-owner; v1.0 adds external cryptography advisor
+/packages/crypto/                       @peitsan
+/packages/daemon/src/crypto/            @peitsan
+# v0.1 α: @cryptography-advisor placeholder lives in RFC §10.3
+
+# iOS — v1.0 adds iOS Lead
+/apps/ios/                              @peitsan
+# v0.1 α: @ios-lead placeholder
+
+# Android — v1.0 adds Android Lead
+/apps/android/                          @peitsan
+# v0.1 α: @android-lead placeholder
+
+# Relay (self-hostable)
+/packages/relay/                        @peitsan
+/relay/                                 @peitsan
+
+# PWA (Companion web client)
+/packages/pwa/                          @peitsan
+
+# Hook / adapter SDK
+/packages/agent-adapter-sdk/            @peitsan
+/packages/agent-adapter-claude/         @peitsan
+
+# CI / CD — single-owner until release engineering hires
+/.github/                               @peitsan
+/.github/workflows/                     @peitsan
+/relay/docker/                          @peitsan
+
+# Security policy & advisories
+/SECURITY.md                            @peitsan
