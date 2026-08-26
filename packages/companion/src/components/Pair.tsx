@@ -1,11 +1,13 @@
-// Pair screen. v0.2 beta supports two entry points:
+// Pair screen. v0.2 beta supports three entry points:
 //   1) URL deep link from a desktop daemon (`agentwatch://pair?p=...`)
-//   2) Manual: paste the payload or pick the local relay auto-discovered
+//   2) Camera QR scan of the daemon terminal QR (runs `agentwatch pair`)
+//   3) Manual: paste the payload
 //
 // On successful pair we save the device via the Rust `store_secret`
 // command and forward the user to Home.
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import QrScanner from 'qr-scanner'
 import { generatePeerId, generateX25519Keypair, generateEd25519Keypair } from '../lib/keys'
 import { savePairedDevice } from '../lib/storage'
 import { RelaySocket } from '../lib/relaySocket'
@@ -19,21 +21,47 @@ interface ParsedPair {
 
 function parsePayload(url: string): ParsedPair | null {
   try {
-    const m = url.match(/agentwatch:\/\/pair\?(.*)$/)
-    if (!m) return null
-    const params = new URLSearchParams(m[1])
-    const p = params.get('p')
-    if (!p) return null
-    const json = atob(p.replaceAll('-', '+').replaceAll('_', '/'))
+    let json = url
+    if (url.startsWith('agentwatch://pair')) {
+      const q = url.indexOf('?')
+      if (q < 0) return null
+      const params = new URLSearchParams(url.slice(q + 1))
+      const p = params.get('p')
+      if (!p) return null
+      json = base64UrlDecode(p)
+    } else if (url.startsWith('ey')) {
+      json = base64UrlDecode(url)
+    }
     const obj = JSON.parse(json)
+    if (typeof obj !== 'object' || obj === null) return null
+    const o = obj as Record<string, unknown>
+    const daemonEcdhPub = (o['daemon_ecdh_pub'] ?? o['daemonEcdhPub']) as unknown
+    if (
+      typeof o.relay !== 'string' ||
+      typeof daemonEcdhPub !== 'string' ||
+      typeof o.nonce !== 'string'
+    ) {
+      return null
+    }
     return {
-      relay: obj.relay,
-      daemonEcdhPub: obj.daemon_ecdh_pub ?? obj.daemonEcdhPub,
-      nonce: obj.nonce,
+      relay: o.relay as string,
+      daemonEcdhPub: daemonEcdhPub as string,
+      nonce: o.nonce as string,
     }
   } catch {
     return null
   }
+}
+
+function base64UrlDecode(input: string): string {
+  const padding = '='.repeat((4 - (input.length % 4)) % 4)
+  const base64 = input.replace(/-/g, '+').replace(/_/g, '/') + padding
+  const binary = atob(base64)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i)
+  }
+  return new TextDecoder().decode(bytes)
 }
 
 export function Pair({
@@ -43,6 +71,8 @@ export function Pair({
   deepLinkPayload: string | null
   onPaired: () => void
 }) {
+  const videoRef = useRef<HTMLVideoElement | null>(null)
+  const scannerRef = useRef<QrScanner | null>(null)
   const [payload, setPayload] = useState<ParsedPair | null>(
     deepLinkPayload ? parsePayload(deepLinkPayload) : null,
   )
@@ -51,6 +81,57 @@ export function Pair({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [info, setInfo] = useState<string>('')
+  const [scannerError, setScannerError] = useState<string | null>(null)
+  const [scannerActive, setScannerActive] = useState(false)
+
+  const stopScanner = useCallback(() => {
+    if (scannerRef.current) {
+      scannerRef.current.stop()
+      scannerRef.current.destroy()
+      scannerRef.current = null
+    }
+    setScannerActive(false)
+  }, [])
+
+  const startScanner = useCallback(async () => {
+    setScannerError(null)
+    if (!videoRef.current) return
+    try {
+      const scanner = new QrScanner(
+        videoRef.current,
+        (result) => {
+          const data = typeof result === 'string' ? result : result.data
+          const parsed = parsePayload(data)
+          if (parsed) {
+            setPayload(parsed)
+            setManual('')
+            setError(null)
+            stopScanner()
+            setInfo('QR scanned. Enter the SAS shown on the daemon terminal.')
+          } else {
+            setScannerError(
+              'QR scanned, but it does not look like an AgentWatch pair code.',
+            )
+          }
+        },
+        {
+          preferredCamera: 'environment',
+          highlightScanRegion: true,
+          highlightCodeOutline: true,
+          returnDetailedScanResult: true,
+        },
+      )
+      scannerRef.current = scanner
+      await scanner.start()
+      setScannerActive(true)
+    } catch (err) {
+      setScannerError(
+        err instanceof Error
+          ? `Camera unavailable: ${err.message}. Paste the pair URL instead.`
+          : 'Camera unavailable. Paste the pair URL instead.',
+      )
+    }
+  }, [stopScanner])
 
   useEffect(() => {
     if (deepLinkPayload) {
@@ -58,6 +139,9 @@ export function Pair({
       setPayload(parsed)
     }
   }, [deepLinkPayload])
+
+  // Stop the camera when the screen unmounts.
+  useEffect(() => stopScanner, [stopScanner])
 
   async function pairNow() {
     if (!payload) {
@@ -89,7 +173,7 @@ export function Pair({
             reject(new Error('relay error'))
           }
         })
-        sock.connect(payload.relay)
+        sock.connect(withWsPath(payload.relay))
       })
 
       await savePairedDevice({
@@ -114,13 +198,38 @@ export function Pair({
         <h1>Pair AgentWatch</h1>
         <p className="muted">
           {isTauri()
-            ? 'Tauri shell ready. Scan the daemon QR or paste a pair URL below.'
+            ? 'Scan the daemon QR, or paste a pair URL below.'
             : 'Browser dev mode. The Tauri IPC is unavailable - keys will be web-crypto stubs.'}
         </p>
       </header>
 
       <section className="card">
-        <h2>1. Pair payload</h2>
+        <h2>1. Scan or paste</h2>
+
+        <div className="pair-camera">
+          <video
+            ref={videoRef}
+            className="pair-video"
+            playsInline
+            muted
+            aria-label="QR scanner viewfinder"
+          />
+          <div className="pair-camera-actions">
+            {scannerActive ? (
+              <button type="button" className="secondary" onClick={stopScanner}>
+                Stop camera
+              </button>
+            ) : (
+              <button type="button" className="secondary" onClick={startScanner}>
+                Start camera
+              </button>
+            )}
+          </div>
+          {scannerError !== null && (
+            <p className="error" role="alert">{scannerError}</p>
+          )}
+        </div>
+
         {payload ? (
           <div className="kv">
             <div><span>relay</span><code>{payload.relay}</code></div>
@@ -168,4 +277,8 @@ export function Pair({
       {info && <div className="info">{info}</div>}
     </div>
   )
+}
+
+function withWsPath(url: string): string {
+  return url.replace(/\/+$/, '').endsWith('/ws') ? url : `${url.replace(/\/+$/, '')}/ws`
 }

@@ -1,5 +1,10 @@
 // Thin WebSocket client that mirrors the relay protocol from packages/pwa.
 // Exposes `connect(url, peerId, publicKey, kind)` and an `onMessage` hook.
+//
+// The relay processes inbound messages concurrently and treats `register`
+// as async, so this client waits for the register ack (`{ok:true}`) before
+// reporting `open` — sending frames before the ack can race the register
+// and be refused with `unauthorized`.
 
 export type Kind = 'daemon' | 'companion'
 
@@ -15,6 +20,7 @@ export class RelaySocket {
   private url = ''
   private reconnectAttempt = 0
   private stopped = false
+  private registered = false
   private onMsg: WireHandler = () => {}
   private onState: (s: 'connecting' | 'open' | 'closed' | 'error') => void = () => {}
 
@@ -35,28 +41,34 @@ export class RelaySocket {
   connect(url: string) {
     this.url = url
     this.stopped = false
+    this.registered = false
     this.openSocket()
   }
 
   send(msg: WireMessage) {
-    if (this.ws?.readyState !== WebSocket.OPEN) return false
+    if (!this.registered || this.ws?.readyState !== WebSocket.OPEN) return false
     this.ws.send(JSON.stringify(msg))
     return true
   }
 
+  /** Whether a frame can be sent right now (registered + socket open). */
+  get isReady(): boolean {
+    return this.registered && this.ws?.readyState === WebSocket.OPEN
+  }
+
   close() {
     this.stopped = true
+    this.registered = false
     this.ws?.close(1000, 'client close')
     this.ws = null
   }
 
   private openSocket() {
-    this.onState('connecting')
+    this.onState(this.registered ? 'open' : 'connecting')
     const ws = new WebSocket(this.url)
     this.ws = ws
     ws.onopen = () => {
       this.reconnectAttempt = 0
-      this.onState('open')
       ws.send(
         JSON.stringify({
           type: 'register',
@@ -67,15 +79,27 @@ export class RelaySocket {
       )
     }
     ws.onmessage = (ev) => {
+      let msg: WireMessage
       try {
-        this.onMsg(JSON.parse(ev.data) as WireMessage)
+        msg = JSON.parse(ev.data) as WireMessage
       } catch {
-        // ignore non-JSON
+        return
       }
+      // Wait for the register ack before flipping to `open`.
+      if ('ok' in msg && (msg as { ok?: unknown }).ok === true && !this.registered) {
+        this.registered = true
+        this.onState('open')
+        return
+      }
+      if (this.registered) this.onMsg(msg)
     }
-    ws.onerror = () => this.onState('error')
+    ws.onerror = () => {
+      if (!this.registered) this.onState('error')
+    }
     ws.onclose = () => {
-      this.onState('closed')
+      const wasRegistered = this.registered
+      this.registered = false
+      this.onState(wasRegistered ? 'closed' : 'error')
       if (this.stopped) return
       this.reconnectAttempt += 1
       const delay = Math.min(30_000, 1000 * Math.pow(2, this.reconnectAttempt - 1))

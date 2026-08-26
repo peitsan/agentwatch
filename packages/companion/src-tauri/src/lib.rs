@@ -23,6 +23,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             // Register the `agentwatch://` scheme at runtime (no admin needed on
             // Windows/macOS for per-user install). Linux uses .desktop files

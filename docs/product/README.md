@@ -11,6 +11,7 @@
 | [PRD — 产品需求文档](./agentwatch-prd.md) | 场景 / 功能 / 验收 / 路线图 | PM / 工程 / 合作方 | Draft |
 | [MRD — 市场与商业文档](./agentwatch-mrd.md) | TAM / 竞品 / 商业模式 / 风险 | 决策层 / 投资人 | Draft |
 | [RFC 001 — 架构设计](./agentwatch-rfc-001.md) | 系统架构 / 协议 / 数据流 / 测试策略 | 工程师 / 安全审计 | Draft |
+| [RFC 002 — 会话监听与持久化基线](./agentwatch-rfc-002.md) | 产品定位修正(向日葵式聚合终端) / 日志持久化 / WSS 可靠投递 / 网络变化识别 / 手机端会话监听模型 | 工程师 / 产品 | Draft |
 
 ---
 

@@ -136,6 +136,55 @@ program
 // --- Pairing ---------------------------------------------------------------
 
 program
+  .command('mcp')
+  .description('Print the MCP server command to wire into opencode / Claude Code / Codex.')
+  .option('--url <relay>', 'Relay URL the MCP server should dial (default: LAN IP:8787).', '')
+  .action(async (opts: { url?: string }) => {
+    const relayUrl = opts.url || `ws://${lanIp()}:8787`;
+    const configDir = join(homedir(), '.agentwatch');
+    // Persist the relay URL so the MCP server picks it up from config.json.
+    await mkdir(configDir, { recursive: true });
+    try {
+      const existing = JSON.parse(readFileSync(join(configDir, 'config.json'), 'utf8')) as Record<string, unknown>;
+      if (existing['relayUrl'] !== relayUrl) {
+        const fs = await import('node:fs/promises');
+        await fs.writeFile(
+          join(configDir, 'config.json'),
+          JSON.stringify({ ...existing, relayUrl }, null, 2),
+          'utf8',
+        );
+      }
+    } catch {
+      const fs = await import('node:fs/promises');
+      await fs.writeFile(
+        join(configDir, 'config.json'),
+        JSON.stringify({ relayUrl }, null, 2),
+        'utf8',
+      );
+    }
+
+    process.stdout.write('\n');
+    process.stdout.write('  ═══════════════════════════════════════════════════\n');
+    process.stdout.write('   AgentWatch — MCP server (opencode / Codex / Claude)\n');
+    process.stdout.write('  ═══════════════════════════════════════════════════\n\n');
+    process.stdout.write(`  Relay URL   : ${relayUrl}\n`);
+    process.stdout.write(`  Config dir  : ${configDir}\n`);
+    process.stdout.write('\n');
+    process.stdout.write('  Wire the MCP server into your Coding Agent:\n\n');
+    process.stdout.write('  opencode   →  opencode mcp add agentwatch -- node <repo>/packages/mcp/dist/index.js\n');
+    process.stdout.write('  codex      →  codex mcp add agentwatch -- node <repo>/packages/mcp/dist/index.js\n');
+    process.stdout.write('  claude     →  claude mcp add agentwatch -- node <repo>/packages/mcp/dist/index.js\n');
+    process.stdout.write('\n');
+    process.stdout.write('  The relay URL is read from ~/.agentwatch/config.json (written above).\n');
+    process.stdout.write('  Start the relay first:  cd <repo>/relay && pnpm start\n');
+    process.stdout.write('  Then start the daemon:  agentwatch start --relay-url <url>\n');
+    process.stdout.write('  Pair a phone:           agentwatch pair\n');
+    process.stdout.write('  ═══════════════════════════════════════════════════\n');
+    process.stdout.write('\n');
+    process.exit(0);
+  });
+
+program
   .command('pair')
   .description('Pair a new Companion client. Generates a QR + 6-digit SAS.')
   .option('--reset', 'Drop existing pairing and start fresh.', false)

@@ -1,9 +1,10 @@
-// Home - simple dashboard that shows the paired relay URL and a
-// (placeholder) session list. Real session list / approval queue wires up
-// in v0.3 when the relay→daemon→agent roundtrip is completed.
+// Home — minimal. Shows pairing status + relay link state. Everything
+// else (incoming approvals) surfaces via the system notification and the
+// auto-opened Approval screen, so this page stays one thing: paired/not.
 
-import { loadPairedDevice, clearPairedDevice, type PairedDevice } from '../lib/storage'
-import { useEffect, useState } from 'react'
+import { loadPairedDevice, clearPairedDevice } from '../lib/storage'
+import { useEffect } from 'react'
+import { useApprovalStore } from '../store/approvalStore'
 
 export function Home({
   onOpenApproval,
@@ -12,42 +13,50 @@ export function Home({
   onOpenApproval: (id: string) => void
   onUnpair: () => void
 }) {
-  const [device, setDevice] = useState<PairedDevice | null>(null)
+  const connected = useApprovalStore((s) => s.connected)
+  const pending = useApprovalStore((s) => s.pending)
+  const start = useApprovalStore((s) => s.start)
 
   useEffect(() => {
-    loadPairedDevice().then(setDevice)
-  }, [])
+    loadPairedDevice()
+    start()
+  }, [start])
 
   async function unpair() {
     await clearPairedDevice()
     onUnpair()
   }
 
+  const active = pending.filter((p) => p.status === 'pending')
+
   return (
     <div className="screen home">
-      <header>
+      <header className="home-head">
         <h1>AgentWatch</h1>
-        <p className="muted">{device ? `paired to ${device.relayUrl}` : 'not paired'}</p>
+        <span className={`dot ${connected ? 'ok' : 'warn'}`} />
       </header>
+      <p className="muted center">
+        {connected ? 'paired · listening' : 'paired · relay offline'}
+      </p>
 
-      <section className="card">
-        <h2>Sessions</h2>
-        <p className="muted">No active sessions yet. v0.3 will surface daemon sessions here.</p>
-      </section>
-
-      <section className="card">
-        <h2>Pending approvals</h2>
-        <p className="muted">
-          Pair a daemon with an active coding agent to see incoming approval requests.
-        </p>
-        <button
-          onClick={() => onOpenApproval('demo-decision-id')}
-          className="secondary"
-          type="button"
-        >
-          Open demo approval
-        </button>
-      </section>
+      {active.length > 0 ? (
+        <section className="card">
+          <h2>Pending approvals · {active.length}</h2>
+          <ul className="approval-list">
+            {active.map((p) => (
+              <li key={p.requestId}>
+                <button type="button" onClick={() => onOpenApproval(p.requestId)}>
+                  <span className="appr-tool">{p.tool}</span>
+                  <span className="appr-preview">{p.preview.slice(0, 48)}</span>
+                  <span className={`risk-pill risk-${p.risk}`}>{p.risk}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : (
+        <p className="muted center">Waiting for approval requests…</p>
+      )}
 
       <button className="danger" onClick={unpair}>Unpair</button>
     </div>

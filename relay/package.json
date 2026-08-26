@@ -5,6 +5,18 @@
   "type": "module",
   "description": "AgentWatch relay — Cloudflare Workers (Cloud) + Node 22 / Docker (Self-host) — see RFC 001 §6",
   "license": "UNLICENSED",
+  "main": "dist/server.js",
+  "types": "dist/server.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/server.d.ts",
+      "import": "./dist/server.js"
+    },
+    "./server": {
+      "types": "./dist/server.d.ts",
+      "import": "./dist/server.js"
+    }
+  },
   "engines": {
     "node": ">=22"
   },

@@ -67,6 +67,7 @@ agentwatch start
 | [PRD](./docs/product/agentwatch-prd.md) | 产品需求（场景 / 功能 / 验收） | Draft |
 | [MRD](./docs/product/agentwatch-mrd.md) | 市场规模 / 商业可行性 | Draft |
 | [RFC 001](./docs/product/agentwatch-rfc-001.md) | 系统架构 / 协议 / 数据流 | Draft |
+| [RFC 002](./docs/product/agentwatch-rfc-002.md) | 会话监听与持久化基线(产品定位修正 / 日志持久化 / WSS 可靠投递 / 网络变化识别) | Draft |
 | [DEVELOPMENT](./DEVELOPMENT.md) | 经典 SDLC 开发流程 | ✅ |
 | [CONTRIBUTING](./CONTRIBUTING.md) | 如何参与贡献 | ✅ |
 | [SECURITY](./SECURITY.md) | 漏洞披露 / 安全模型 | ✅ |
