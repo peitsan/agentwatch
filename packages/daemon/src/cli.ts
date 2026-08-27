@@ -128,13 +128,63 @@ program
 program
   .command('restart')
   .description('Restart the daemon with the previously used options.')
-  .action(() => notImplemented('restart'));
+  .action(async () => {
+    const fs = await import('node:fs/promises');
+    const path = await import('node:path');
+    const os = await import('node:os');
+    const pidFile = path.join(os.homedir(), '.agentwatch', 'daemon.pid');
+    try {
+      const pidStr = await fs.readFile(pidFile, 'utf8');
+      const pid = parseInt(pidStr, 10);
+      if (Number.isFinite(pid)) {
+        process.kill(pid, 'SIGTERM');
+        // Wait for the process to exit, then re-spawn.
+        for (let i = 0; i < 30; i++) {
+          try {
+            process.kill(pid, 0);
+            await new Promise((r) => setTimeout(r, 200));
+          } catch {
+            break;
+          }
+        }
+      }
+    } catch {
+      // no pid file — fresh start
+    }
+    const { spawn } = await import('node:child_process');
+    const child = spawn(process.argv[0]!, [process.argv[1]!, 'start'], {
+      detached: true,
+      stdio: 'ignore',
+    });
+    child.unref();
+    process.stdout.write(`agentwatch: restart launched (PID ${child.pid})\n`);
+    process.exit(0);
+  });
 
 program
   .command('status')
   .description('Print daemon status as JSON (pid, uptime, components, sessions).')
   .option('--json', 'Output machine-readable JSON (default).', true)
-  .action(() => notImplemented('status'));
+  .action(async (opts: { json?: boolean }) => {
+    const { readDaemonStatus, listSessions, readPeerList } = await import(
+      './cli-commands.js'
+    );
+    const [status, sessions, peers] = await Promise.all([
+      readDaemonStatus(),
+      listSessions(),
+      readPeerList(),
+    ]);
+    const payload = {
+      ...status,
+      sessions,
+      peers,
+    };
+    if (opts.json !== false) {
+      process.stdout.write(JSON.stringify(payload, null, 2) + '\n');
+    } else {
+      process.stdout.write(formatStatus(payload) + '\n');
+    }
+  });
 
 // --- Pairing ---------------------------------------------------------------
 
@@ -241,7 +291,12 @@ program
   .command('unpair')
   .description('Remove all paired Companion clients.')
   .option('--peer <peerId>', 'Unpair a single peer by id.')
-  .action(() => notImplemented('unpair'));
+  .action(async (opts: { peer?: string }) => {
+    const { unpairAll } = await import('./cli-commands.js');
+    const r = await unpairAll(opts.peer);
+    process.stdout.write(`agentwatch: removed ${r.removed} pairing(s)\n`);
+    process.exit(0);
+  });
 
 // --- Sessions & history ----------------------------------------------------
 
@@ -249,13 +304,51 @@ program
   .command('sessions')
   .description('List all currently known Coding Agent sessions.')
   .option('--all', 'Include terminated sessions.', false)
-  .action(() => notImplemented('sessions'));
+  .action(async (_opts: { all?: boolean }) => {
+    const { listSessions, readPeerList } = await import('./cli-commands.js');
+    const [sessions, peers] = await Promise.all([listSessions(), readPeerList()]);
+    if (sessions.length === 0) {
+      process.stdout.write('agentwatch: no active sessions\n');
+    } else {
+      process.stdout.write(`agentwatch: ${sessions.length} session(s)\n`);
+      for (const s of sessions) {
+        process.stdout.write(
+          `  - ${s.id}  [${s.adapter}]  ${s.label}\n`,
+        );
+      }
+    }
+    if (peers.length > 0) {
+      process.stdout.write(`\nagentwatch: ${peers.length} paired device(s)\n`);
+      for (const p of peers) {
+        process.stdout.write(`  - ${p.peer_id}  (paired ${new Date(p.paired_at).toISOString()})\n`);
+      }
+    }
+  });
 
 program
   .command('history <id>')
   .description('Export the approval/decision history for a session as JSONL.')
   .option('--out <file>', 'Write to file instead of stdout.', '')
-  .action((_id: string, _opts: { out?: string }) => notImplemented('history'));
+  .action(async (id: string, opts: { out?: string }) => {
+    const path = await import('node:path');
+    const os = await import('node:os');
+    const fs = await import('node:fs/promises');
+    const audit = path.join(os.homedir(), '.agentwatch', 'audit', 'current.jsonl');
+    let raw: string;
+    try {
+      raw = await fs.readFile(audit, 'utf8');
+    } catch {
+      process.stderr.write('agentwatch: no audit log found\n');
+      process.exit(1);
+    }
+    const lines = raw.split('\n').filter((l) => l.length > 0 && l.includes(`"session":"${id}"`));
+    if (opts.out) {
+      await fs.writeFile(opts.out, lines.join('\n') + '\n', 'utf8');
+      process.stdout.write(`agentwatch: ${lines.length} lines written to ${opts.out}\n`);
+    } else {
+      process.stdout.write(lines.join('\n') + '\n');
+    }
+  });
 
 // --- Safety ----------------------------------------------------------------
 
@@ -263,14 +356,53 @@ program
   .command('panic')
   .description('EMERGENCY: terminate all Coding Agent processes within 3s.')
   .option('--reason <text>', 'Optional human-readable reason recorded in audit log.')
-  .action(() => notImplemented('panic'));
+  .action(async (opts: { reason?: string }) => {
+    const path = await import('node:path');
+    const os = await import('node:os');
+    const fs = await import('node:fs/promises');
+    const pidFile = path.join(os.homedir(), '.agentwatch', 'daemon.pid');
+    try {
+      const pidStr = await fs.readFile(pidFile, 'utf8');
+      const pid = parseInt(pidStr, 10);
+      if (Number.isFinite(pid)) {
+        // Send SIGUSR1 — the daemon treats this as a panic trigger.
+        process.kill(pid, 'SIGUSR1');
+        process.stdout.write(
+          `agentwatch: panic triggered on PID ${pid} (reason: ${opts.reason ?? 'manual'})\n`,
+        );
+        process.exit(0);
+      }
+    } catch (err) {
+      process.stderr.write(`agentwatch: panic failed: ${(err as Error).message}\n`);
+      process.exit(1);
+    }
+  });
 
 program
   .command('policy')
   .description('View or edit the local risk policy (default: opens $EDITOR).')
   .option('--show', 'Print current policy as JSON.', false)
   .option('--set <json>', 'Replace policy from a JSON string.')
-  .action(() => notImplemented('policy'));
+  .action(async (opts: { show?: boolean; set?: string }) => {
+    const { readPolicy, writePolicy } = await import('./cli-commands.js');
+    if (opts.set !== undefined) {
+      const r = await writePolicy(opts.set);
+      process.stdout.write(`agentwatch: policy written to ${r.path}\n`);
+      return;
+    }
+    const p = await readPolicy();
+    if (opts.show === true) {
+      process.stdout.write(p.exists ? JSON.stringify(p.raw, null, 2) + '\n' : '# no policy.json yet\n');
+      return;
+    }
+    // Default: open in $EDITOR.
+    const editor = process.env['EDITOR'] ?? 'notepad';
+    const { spawn } = await import('node:child_process');
+    const child = spawn(editor, [p.path], { stdio: 'inherit' });
+    await new Promise<void>((resolve) => {
+      child.on('exit', () => resolve());
+    });
+  });
 
 // --- Observability ---------------------------------------------------------
 
@@ -279,12 +411,81 @@ program
   .description('Stream daemon logs (default: last 100 lines; -f to follow).')
   .option('-f, --follow', 'Follow log output (like tail -f).', false)
   .option('-n, --lines <n>', 'Number of lines to show initially.', '100')
-  .action(() => notImplemented('logs'));
+  .action(async (opts: { follow?: boolean; lines?: string }) => {
+    const { tailAudit, readAuditSize } = await import('./cli-commands.js');
+    const lines = parseInt(opts.lines ?? '100', 10);
+    const out = await tailAudit(Number.isFinite(lines) ? lines : 100);
+    for (const line of out) process.stdout.write(line + '\n');
+    if (!opts.follow) return;
+    // Follow mode: poll every second and emit new lines.
+    const size = await readAuditSize();
+    let seen = size.lines;
+    setInterval(async () => {
+      const next = await tailAudit(seen + 100);
+      for (let i = seen; i < next.length; i++) process.stdout.write(next[i]! + '\n');
+      seen = next.length;
+    }, 1000).unref();
+    await new Promise(() => undefined);
+  });
 
 program
   .command('doctor')
   .description('Run diagnostics: network, dependencies, permissions, hook registration.')
-  .action(() => notImplemented('doctor'));
+  .action(async () => {
+    const { readDaemonStatus, readPeerList, readAuditSize, readPolicy } = await import(
+      './cli-commands.js'
+    );
+    const lines: string[] = [];
+    const push = (ok: boolean, msg: string): void => {
+      lines.push(`  ${ok ? '✅' : '❌'} ${msg}`);
+    };
+
+    // 1. Daemon running?
+    const status = await readDaemonStatus();
+    push(status.running, `daemon running (pid=${status.pid ?? 'n/a'})`);
+
+    // 2. Config dir present?
+    const path = await import('node:path');
+    const os = await import('node:os');
+    const fs = await import('node:fs/promises');
+    const configDir = path.join(os.homedir(), '.agentwatch');
+    try {
+      const st = await fs.stat(configDir);
+      push(st.isDirectory(), `config dir present (${configDir})`);
+    } catch {
+      push(false, `config dir missing (${configDir})`);
+    }
+
+    // 3. Opencode hook installed?
+    const opencodePlugin = path.join(os.homedir(), '.opencode', 'plugins', 'agentwatch.ts');
+    try {
+      await fs.stat(opencodePlugin);
+      push(true, 'opencode hook installed');
+    } catch {
+      push(false, 'opencode hook NOT installed');
+    }
+
+    // 4. Audit log writable?
+    const audit = await readAuditSize();
+    push(audit.bytes >= 0, `audit log accessible (${audit.lines} entries, ${audit.bytes} bytes)`);
+
+    // 5. Policy file present?
+    const policy = await readPolicy();
+    push(policy.exists, `policy file ${policy.exists ? 'present' : 'missing'}`);
+
+    // 6. Peers paired?
+    const peers = await readPeerList();
+    push(peers.length > 0, `${peers.length} paired device(s)`);
+
+    // 7. Node version.
+    const major = parseInt(process.versions.node.split('.')[0] ?? '0', 10);
+    push(major >= 22, `node ${process.versions.node} (>= 22 required)`);
+
+    process.stdout.write('\n  AgentWatch doctor\n  ==================\n\n');
+    for (const l of lines) process.stdout.write(l + '\n');
+    process.stdout.write('\n');
+    process.exit(0);
+  });
 
 // --- Hidden / meta ---------------------------------------------------------
 
@@ -309,6 +510,46 @@ program.action(() => {
   program.outputHelp();
   process.exit(0);
 });
+
+/** Pretty-print a status payload for `agentwatch status` (no --json). */
+function formatStatus(s: import('./cli-commands.js').DaemonStatus & {
+  sessions: ReadonlyArray<{ id: string; adapter: string; state: string; label: string }>;
+  peers: ReadonlyArray<{ peer_id: string; paired_at: number }>;
+}): string {
+  const lines: string[] = [];
+  lines.push('  AgentWatch daemon');
+  lines.push('  =================');
+  if (!s.running) {
+    lines.push('');
+    lines.push('  ❌ daemon is not running');
+    lines.push(`     (last known pid: ${s.pid ?? 'n/a'})`);
+    return lines.join('\n');
+  }
+  lines.push('');
+  lines.push(`  ✅ running  pid=${s.pid}  uptime=${s.uptime_s ?? '?'}s  hook=${s.hookPort ?? '?'}`);
+  if (s.components) {
+    lines.push(
+      `     policy=${s.components.policyEngine ? 'on' : 'off'}  audit=${s.components.audit ? 'on' : 'off'}`,
+    );
+  }
+  if (s.pending !== undefined) {
+    lines.push(`     pending approval roundtrips: ${s.pending}`);
+  }
+  lines.push('');
+  lines.push(`  sessions: ${s.sessions.length}`);
+  for (const session of s.sessions.slice(0, 10)) {
+    lines.push(`    - ${session.id}  [${session.adapter}]  ${session.label}`);
+  }
+  if (s.sessions.length > 10) {
+    lines.push(`    ... and ${s.sessions.length - 10} more`);
+  }
+  lines.push('');
+  lines.push(`  paired devices: ${s.peers.length}`);
+  for (const p of s.peers) {
+    lines.push(`    - ${p.peer_id}  (paired ${new Date(p.paired_at).toISOString()})`);
+  }
+  return lines.join('\n');
+}
 
 program.parseAsync(process.argv).catch((err: unknown) => {
   const msg = err instanceof Error ? err.message : String(err);

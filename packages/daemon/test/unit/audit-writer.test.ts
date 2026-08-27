@@ -38,26 +38,55 @@ describe('audit/audit-writer — v0.1 α surface', () => {
     expect(AuditWriter.zeroHash()).toMatch(/^0{64}$/);
   });
 
-  it('append() throws in v0.1 α', async () => {
-    await expect(
-      writer.append({
-        ts: Date.now(),
-        session: 'sess-x',
-        type: 'test',
-        fields: { ok: true },
-      }),
-    ).rejects.toThrow(/not implemented in v0\.1 α/);
+  it('append() writes a hashed line and verify() returns ok', async () => {
+    const entry = {
+      ts: Date.now(),
+      session: 'sess-x',
+      type: 'test',
+      fields: { ok: true },
+    };
+    const rec = await writer.append(entry);
+    expect(rec).toHaveProperty('hash');
+    expect(rec['prev_hash']).toBe(AuditWriter.zeroHash());
+    const res = await writer.verify();
+    expect(res.ok).toBe(true);
+    expect(res.linesChecked).toBe(1);
   });
 
-  it('verify() throws in v0.1 α', async () => {
-    await expect(writer.verify()).rejects.toThrow(/not implemented in v0\.1 α/);
+  it('hash chain detects a single tampered line', async () => {
+    await writer.append({ ts: 1, session: 'a', type: 't', fields: {} });
+    await writer.append({ ts: 2, session: 'b', type: 't', fields: {} });
+    // Tamper: rewrite the first line's fields but keep its hash.
+    const raw = await readFile(writer.currentPath(), 'utf8');
+    const lines = raw.trim().split('\n');
+    const first = JSON.parse(lines[0]!) as Record<string, unknown>;
+    first['fields'] = { tampered: true };
+    // Restore with a changed payload but unchanged original hash.
+    const originalHash = first['hash'];
+    const rewritten = JSON.stringify({ ...first, hash: originalHash });
+    await import('node:fs/promises').then((fs) =>
+      fs.writeFile(writer.currentPath(), rewritten + '\n' + lines.slice(1).join('\n') + '\n', 'utf8'),
+    );
+    const res = await writer.verify();
+    expect(res.ok).toBe(false);
   });
 
-  it('archive() of an empty dir is a no-op', async () => {
-    const ret = await writer.archive();
-    expect(ret).toBe(writer.currentPath());
+  it('rotation moves current.jsonl into archive-<yyyy-mm>.jsonl', async () => {
+    await writer.append({ ts: 1, session: 'a', type: 't', fields: {} });
+    const oldPath = writer.currentPath();
+    const archived = await writer.archive();
+    // archive() returns the destination path (archive-YYYYMM[-N].jsonl).
+    expect(archived).not.toBe(oldPath);
+    const name = archived.split(/[\\/]/).pop() ?? '';
+    expect(name).toMatch(/^archive-\d{6}/);
+    // The old current.jsonl should be gone; no fresh current exists yet.
+    const { readdir, stat: fsStat } = await import('node:fs/promises');
+    const files = await readdir(writer.auditDir());
+    expect(files).not.toContain('current.jsonl');
+    expect(files).toContain(name);
+    // After another append, current.jsonl is recreated.
+    await writer.append({ ts: 2, session: 'b', type: 't', fields: {} });
+    const files2 = await readdir(writer.auditDir());
+    expect(files2).toContain('current.jsonl');
   });
-
-  it.todo('hash chain detects a single tampered line (v0.2 β)');
-  it.todo('rotation moves current.jsonl into archive-<yyyy-mm>.jsonl (v0.2 β)');
 });

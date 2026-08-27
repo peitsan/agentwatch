@@ -3,6 +3,7 @@
 // One state machine per session, owned by SessionManager.
 
 import { EventEmitter } from 'node:events';
+import treeKill from 'tree-kill';
 
 import type { DiscoveredSession } from '../adapter/base.js';
 
@@ -113,16 +114,61 @@ export class SessionManager extends EventEmitter {
     return this.sessions.get(id) ?? null;
   }
 
-  /** RFC 001 §5.2 panic: terminate all live sessions within 3s. */
+  /**
+   * RFC 001 §5.2 panic: terminate all live sessions within 3s.
+   *
+   * Sends SIGTERM to every known upstream PID, waits up to 2.5 s for
+   * the process to exit, then escalates to SIGKILL. The state machine
+   * transitions to TERMINATED regardless of whether the kill
+   * succeeded — a panic that left a Coding Agent alive is worse than
+   * one that recorded a clean termination.
+   */
   async panicAll(reason: string): Promise<number> {
-    // TODO(v0.2): SIGTERM upstream PIDs; await with 2.5s timeout then SIGKILL.
     let count = 0;
+    const targets: Array<{ id: string; pid: number }> = [];
     for (const rec of this.sessions.values()) {
-      if (rec.state !== SessionState.TERMINATED) {
-        this.transition(rec.id, SessionState.TERMINATED, reason);
-        count += 1;
-      }
+      if (rec.state === SessionState.TERMINATED) continue;
+      this.transition(rec.id, SessionState.TERMINATED, reason);
+      count += 1;
+      if (rec.pid > 0) targets.push({ id: rec.id, pid: rec.pid });
     }
+    if (targets.length === 0) return count;
+
+    // Best-effort kill — fire-and-await, then escalate. We never let
+    // a single unresponsive PID block the others. (tree-kill also
+    // kills descendants so agent helper processes die too.)
+    await Promise.all(
+      targets.map(
+        ({ id, pid }) =>
+          new Promise<void>((resolve) => {
+            const killTimer = setTimeout(() => {
+              try {
+                treeKill(pid, 'SIGKILL');
+              } catch {
+                /* ignore */
+              }
+              this.emit('panic:timeout', { id, pid });
+              resolve();
+            }, 2500);
+            try {
+              treeKill(pid, 'SIGTERM', (err: Error | undefined) => {
+                if (err) {
+                  try {
+                    process.kill(pid, 'SIGKILL');
+                  } catch {
+                    /* ignore */
+                  }
+                }
+                clearTimeout(killTimer);
+                resolve();
+              });
+            } catch {
+              clearTimeout(killTimer);
+              resolve();
+            }
+          }),
+      ),
+    );
     return count;
   }
 

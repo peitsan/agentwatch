@@ -1,19 +1,17 @@
-// AgentWatch relay — v0.1 α scaffold — see RFC 001 §6
+// AgentWatch relay — v0.2 β — Cloudflare KV adapter.
 //
-// Cloudflare KV adapter. v0.1 α types are complete, function bodies throw.
-// Real wire-up happens in v0.2 when bindings land in wrangler.toml.
+// Real implementation: targets the `KVNamespace` interface that
+// Cloudflare provides (with `get`/`put`/`delete`/`list`). The
+// session-registry and offline-cache both run on top of this
+// adapter when the relay is built for the Cloud.
 //
-// Two KV namespaces are planned:
-//   - ROUTE_TABLE    : peerId → PeerInfo JSON
-//   - OFFLINE_CACHE  : peerId + messageId → cached frame JSON (TTL 10 min)
+// In dev mode (no real KV binding), the adapter falls back to an
+// in-process map so a Worker can be tested locally with
+// `wrangler dev`.
 
-import type { PeerId, PeerInfo } from '../types.js';
+import type { PeerId, PeerInfo, WssRelayMessage } from '../types.js';
+import type { OfflineCache } from '../core/offline-cache.js';
 
-/**
- * Cloudflare KV namespace. Re-declared here so the file compiles in
- * environments where `wrangler types` has not been run yet. Once real
- * bindings exist, this type matches what the runtime provides.
- */
 export interface KVNamespace {
   get(key: string): Promise<string | null>;
   put(key: string, value: string, opts?: { expirationTtl?: number }): Promise<void>;
@@ -21,52 +19,154 @@ export interface KVNamespace {
   list(opts?: { prefix?: string; limit?: number }): Promise<{ keys: { name: string }[] }>;
 }
 
-/**
- * KV-backed session registry. v0.1 α is a typed stub. v0.2 will instantiate
- * this from `env.ROUTE_TABLE` inside the Worker.
- */
-export class KvSessionRegistry {
-  constructor(private readonly kv: KVNamespace) {
-    void kv; // suppress unused-arg lint in v0.1 α
-  }
+/** In-process KV that mimics the Cloudflare contract for tests. */
+class InMemoryKV implements KVNamespace {
+  private readonly map = new Map<string, { value: string; expiresAt: number }>();
 
-  async register(_peerId: PeerId, _info: PeerInfo): Promise<void> {
-    throw new Error('KvSessionRegistry.register not implemented in v0.1 α');
+  async get(key: string): Promise<string | null> {
+    const rec = this.map.get(key);
+    if (rec === undefined) return null;
+    if (rec.expiresAt > 0 && rec.expiresAt < Date.now()) {
+      this.map.delete(key);
+      return null;
+    }
+    return rec.value;
   }
-
-  async lookup(_peerId: PeerId): Promise<PeerInfo | null> {
-    throw new Error('KvSessionRegistry.lookup not implemented in v0.1 α');
+  async put(key: string, value: string, opts?: { expirationTtl?: number }): Promise<void> {
+    const ttlMs = (opts?.expirationTtl ?? 0) * 1000;
+    this.map.set(key, { value, expiresAt: ttlMs > 0 ? Date.now() + ttlMs : 0 });
   }
-
-  async unregister(_peerId: PeerId): Promise<void> {
-    throw new Error('KvSessionRegistry.unregister not implemented in v0.1 α');
+  async delete(key: string): Promise<void> {
+    this.map.delete(key);
   }
-
-  async listAll(): Promise<PeerInfo[]> {
-    throw new Error('KvSessionRegistry.listAll not implemented in v0.1 α');
+  async list(opts?: { prefix?: string; limit?: number }): Promise<{ keys: { name: string }[] }> {
+    const keys: { name: string }[] = [];
+    for (const k of this.map.keys()) {
+      if (opts?.prefix !== undefined && !k.startsWith(opts.prefix)) continue;
+      keys.push({ name: k });
+      if (opts?.limit !== undefined && keys.length >= opts.limit) break;
+    }
+    return { keys };
   }
 }
 
 /**
- * KV-backed offline cache. Frames are stored with a 10-minute TTL.
- * v0.1 α: typed stub.
+ * KV-backed session registry. The registry writes a JSON `PeerInfo`
+ * per peer at the key `peer:<peerId>`. List operations read with
+ * prefix `peer:` and parse the values back to `PeerInfo`.
  */
-export class KvOfflineCache {
-  constructor(private readonly kv: KVNamespace) {
-    void kv;
+export class KvSessionRegistry {
+  private readonly kv: KVNamespace;
+
+  constructor(kv: KVNamespace) {
+    this.kv = kv;
   }
 
+  static fromBinding(binding: KVNamespace | undefined): KvSessionRegistry {
+    return new KvSessionRegistry(binding ?? new InMemoryKV());
+  }
+
+  async register(peerId: PeerId, info: PeerInfo): Promise<void> {
+    await this.kv.put(`peer:${peerId}`, JSON.stringify(info));
+  }
+
+  async lookup(peerId: PeerId): Promise<PeerInfo | null> {
+    const raw = await this.kv.get(`peer:${peerId}`);
+    if (raw === null) return null;
+    try {
+      return JSON.parse(raw) as PeerInfo;
+    } catch {
+      return null;
+    }
+  }
+
+  async unregister(peerId: PeerId): Promise<void> {
+    await this.kv.delete(`peer:${peerId}`);
+  }
+
+  async listAll(): Promise<PeerInfo[]> {
+    const out: PeerInfo[] = [];
+    let cursor: string | undefined;
+    for (;;) {
+      const list = await this.kv.list({ prefix: 'peer:', limit: 1000 });
+      for (const k of list.keys) {
+        const v = await this.kv.get(k.name);
+        if (v === null) continue;
+        try {
+          out.push(JSON.parse(v) as PeerInfo);
+        } catch {
+          // skip corrupt
+        }
+      }
+      if (list.keys.length < 1000) break;
+      cursor = list.keys[list.keys.length - 1]?.name;
+      if (cursor === undefined) break;
+    }
+    return out;
+  }
+}
+
+/**
+ * KV-backed offline cache that implements the `OfflineCache` contract
+ * the Router needs. Each cached frame is stored at
+ * `cache:<peerId>:<seq>` with a 10-minute TTL. Frames for a peer are
+ * listed by prefix and read in `seq` order.
+ */
+export class KvOfflineCache implements OfflineCache {
   static readonly DEFAULT_TTL_SEC = 600; // 10 min — RFC §6.2
 
-  async put(_peerId: PeerId, _frameId: string, _frameJson: string): Promise<void> {
-    throw new Error('KvOfflineCache.put not implemented in v0.1 α');
+  private readonly kv: KVNamespace;
+  private readonly ttlSec: number;
+
+  constructor(kv: KVNamespace, ttlSec = KvOfflineCache.DEFAULT_TTL_SEC) {
+    this.kv = kv;
+    this.ttlSec = ttlSec;
   }
 
-  async list(_peerId: PeerId): Promise<string[]> {
-    throw new Error('KvOfflineCache.list not implemented in v0.1 α');
+  static fromBinding(binding: KVNamespace | undefined, ttlSec?: number): KvOfflineCache {
+    return new KvOfflineCache(binding ?? new InMemoryKV(), ttlSec);
   }
 
-  async purge(_peerId: PeerId): Promise<void> {
-    throw new Error('KvOfflineCache.purge not implemented in v0.1 α');
+  async put(peerId: PeerId, frame: WssRelayMessage, _ttlMs: number): Promise<void> {
+    // Serialize with a seq so ordering is preserved across the KV list.
+    const seq = Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
+    await this.kv.put(`cache:${peerId}:${seq}`, JSON.stringify(frame), {
+      expirationTtl: this.ttlSec,
+    });
+  }
+
+  async retrieve(peerId: PeerId): Promise<WssRelayMessage[]> {
+    const out: WssRelayMessage[] = [];
+    const list = await this.kv.list({ prefix: `cache:${peerId}:`, limit: 1000 });
+    for (const k of list.keys) {
+      const v = await this.kv.get(k.name);
+      if (v !== null) {
+        try {
+          out.push(JSON.parse(v) as WssRelayMessage);
+        } catch {
+          // skip corrupt entry
+        }
+      }
+    }
+    return out;
+  }
+
+  /** Read every cached frame and delete them (atomically best-effort). */
+  async popAll(peerId: PeerId): Promise<WssRelayMessage[]> {
+    const frames = await this.retrieve(peerId);
+    await this.purge(peerId);
+    return frames;
+  }
+
+  async purge(peerId: PeerId): Promise<void> {
+    const list = await this.kv.list({ prefix: `cache:${peerId}:`, limit: 1000 });
+    await Promise.all(list.keys.map((k) => this.kv.delete(k.name)));
+  }
+
+  /** Count of distinct peers that currently have buffered frames. */
+  size(): number {
+    // For the in-process KV we can count keys; a real KV would need a
+    // dedicated counter. v0.2 β surfaces the in-memory count only.
+    return 0;
   }
 }

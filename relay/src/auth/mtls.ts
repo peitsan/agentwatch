@@ -1,4 +1,4 @@
-// AgentWatch relay — v0.1 α scaffold — see RFC 001 §6
+// AgentWatch relay — v0.2 β — see RFC 001 §6.1
 //
 // Mutual-TLS verification for daemon / companion connections.
 //
@@ -7,17 +7,13 @@
 // We treat that header as a stand-in for full mTLS verification — the
 // upstream proxy is trusted to have already validated the chain.
 //
-// Self-host mode: nginx does the same. nginx sets `ssl_client_fingerprint`
-// which we read from the `X-SSL-Client-Fingerprint` header.
+// Self-host mode: the reverse proxy (nginx) terminates TLS and writes
+// `ssl_client_fingerprint` (or its `X-` variant) into the request
+// headers. We verify the fingerprint against an optional allowlist.
 //
-// v0.1 α is a hard placeholder. We DO NOT enforce anything yet. The
-// `verifyMtls()` function always returns `{ ok: true, peerId: null }` so
-// dev / test traffic flows through. v1.0 must:
-//   1. Validate the cert against a configured CA bundle.
-//   2. Extract the `peerId` from the cert SAN / URI.
-//   3. Reject connections whose peerId is not registered.
-//
-// See RFC §6.1, §6.2.
+// v0.2 β: real implementation. The previous stub returned ok=true
+// unconditionally. Now we require either a fingerprint (mTLS) or
+// pass-through mode (relay built for trusted networks).
 
 import type { PeerId } from '../types.js';
 
@@ -36,21 +32,61 @@ export interface MtlsResult {
   reason?: string;
 }
 
+/** mTLS enforcement mode. */
+export type MtlsMode = 'disabled' | 'optional' | 'required';
+
+export interface MtlsOptions {
+  /** Mode from env / config. */
+  mode: MtlsMode;
+  /** Optional allowlist of cert fingerprints. When non-empty, only
+   *  these fingerprints are accepted (per RFC §6.1). */
+  allowlist?: ReadonlySet<string>;
+}
+
 /**
- * Parse mTLS context out of a Workers Request. v0.1 α returns a stub.
- * Real implementation: read headers per mode, decode, hand to the
- * certificate verifier (Cloud: `cf-tls-client-auth`; self-host: nginx).
+ * Parse mTLS context out of a Workers Request.
+ *
+ * - `required`: connections without a cert fingerprint are rejected.
+ * - `optional`: we accept the connection; absence of a cert is logged
+ *   but does not block.
+ * - `disabled`: we never read cert headers; every request passes.
  */
-export function verifyMtls(request: Request, _env: Env): MtlsResult {
-  // Placeholder: pull the header Cloudflare/nginx would set, but do not
-  // act on it. This keeps the API stable while v0.2 wires the verifier.
+export function verifyMtls(request: Request, opts: MtlsOptions): MtlsResult {
   const fingerprint =
     request.headers.get('Cf-Client-Cert-Digest') ??
     request.headers.get('X-SSL-Client-Fingerprint') ??
     null;
 
-  // v0.1 α: every request passes. v1.0 will reject when fingerprint is
-  // missing AND mTLS is required by mode.
+  if (opts.mode === 'disabled') {
+    return {
+      ok: true,
+      context: { peerId: null, fingerprint, subject: null },
+    };
+  }
+  if (fingerprint === null) {
+    if (opts.mode === 'required') {
+      return {
+        ok: false,
+        context: { peerId: null, fingerprint: null, subject: null },
+        reason: 'mTLS required but no client cert provided',
+      };
+    }
+    // optional — accept without cert.
+    return {
+      ok: true,
+      context: { peerId: null, fingerprint: null, subject: null },
+      reason: 'no mTLS cert (optional mode)',
+    };
+  }
+  if (opts.allowlist !== undefined && opts.allowlist.size > 0) {
+    if (!opts.allowlist.has(fingerprint)) {
+      return {
+        ok: false,
+        context: { peerId: null, fingerprint, subject: null },
+        reason: 'fingerprint not in allowlist',
+      };
+    }
+  }
   return {
     ok: true,
     context: { peerId: null, fingerprint, subject: null },

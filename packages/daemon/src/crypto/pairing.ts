@@ -10,8 +10,15 @@
 
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { EventEmitter } from 'node:events';
 
-import type { PairingResult, PersistedPeer } from '../shared/protocol.js';
+import type { PairingResult } from '../shared/protocol.js';
+import type { PersistedPeer } from '../shared/protocol.js';
+
+// Re-export PersistedPeer so consumers (e.g. `daemon/src/index.ts`)
+// can import it from this module without round-tripping through
+// the protocol file.
+export type { PersistedPeer };
 import {
   canonicalJson,
   generateEd25519KeyPair,
@@ -65,13 +72,14 @@ export interface PairQrJson {
   readonly pair_id: string;
 }
 
-export class PairingManager {
+export class PairingManager extends EventEmitter {
   private readonly configDir: string;
   private readonly peersDir: string;
   private readonly daemonPeerId: string;
   private current: PairingInitResult | null = null;
 
   constructor(opts: PairingManagerOptions) {
+    super({ captureRejections: true });
     this.configDir = opts.configDir;
     this.peersDir = join(opts.configDir, 'keys', 'peers');
     // A stable daemon peer id is required so the Companion can address
@@ -193,6 +201,7 @@ export class PairingManager {
     };
     await this.persistToConfig(peer);
     this.current = null; // pairing session consumed
+    this.emit('peer:paired', peer);
     return peer;
   }
 
@@ -221,6 +230,7 @@ export class PairingManager {
 
   async dispose(): Promise<void> {
     this.current = null;
+    this.removeAllListeners();
   }
 }
 

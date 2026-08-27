@@ -1,18 +1,20 @@
 // AgentWatch relay — v0.2 β — see RFC 001 §6
 //
-// Node 22 self-host entry. Boots an HTTP server with three responsibilities:
+// Node 22 self-host entry. Boots an HTTP server with five responsibilities:
 //
 //   1. GET  /healthz   — liveness probe (mirrors the Worker handler).
 //   2. GET  /metrics   — Prometheus exposition (static in v0.2 β).
 //   3. GET  /ws        — WebSocket upgrade. After upgrade, the client MUST
 //                        send a `register` message; the relay then forwards
 //                        opaque encrypted blobs by peer ID (see ws-protocol.ts).
+//   4. POST /admin/*   — operator endpoints (Bearer-auth in production).
+//   5. POST /push      — wake-up API for APNs/FCM/webpush senders.
 //
 // Everything else is a 404. The Worker entry (`src/index.ts`) still exists
 // for the Cloud build but is intentionally a stub — Durable Objects for
 // the connection map land in v0.3.
 
-import { createServer, type IncomingMessage, type Server } from 'node:http';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { WebSocketServer, type WebSocket as WsSocket } from 'ws';
 
 import { Router, type ConnectionHandle } from './core/router.js';
@@ -27,6 +29,10 @@ import {
   type WsRegisterMessage,
 } from './ws-protocol.js';
 import type { PeerId, PeerInfo, WssRelayMessage } from './types.js';
+import { verifyMtls, type MtlsMode } from './auth/mtls.js';
+import { requireApiKey } from './auth/api-key.js';
+import { sendApns, sendFcm, sendWebPush, type ApnsPayload, type FcmPayload, type WebPushPayload } from './push/index.js';
+import { handleAdminRequest } from './routes/admin.js';
 
 // ---------------------------------------------------------------------------
 // Constants — RFC §6.2 fixes the cache window at 10 minutes.
@@ -43,6 +49,19 @@ const RELAY_VERSION = process.env['AW_RELAY_VERSION'] ?? '0.2.0-beta';
 const RELAY_MODE = (process.env['AW_RELAY_MODE'] ?? 'self-host') as
   | 'cloud'
   | 'self-host';
+/** mTLS mode: `disabled` (dev), `optional` (allow no cert but log), `required` (prod). */
+const MTLS_MODE: MtlsMode = (process.env['AW_RELAY_MTLS_MODE'] as MtlsMode) ?? 'optional';
+/** Optional comma-separated fingerprint allowlist. */
+const MTLS_ALLOWLIST = new Set(
+  (process.env['AW_RELAY_MTLS_ALLOW'] ?? '').split(',').map((s) => s.trim()).filter(Boolean),
+);
+/** API key for /admin/*. Empty string means "no auth" (dev mode). */
+const ADMIN_API_KEY = process.env['AW_RELAY_API_KEY'] ?? '';
+/** Push providers to advertise; the client picks one. */
+const PUSH_PROVIDERS = (process.env['AW_RELAY_PUSH_PROVIDER'] ?? 'webpush')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
 
 // ---------------------------------------------------------------------------
 // State — one process, one in-memory view. The Cloud build (v0.3) replaces
@@ -60,6 +79,12 @@ const limiter = new TokenBucketRateLimiter({
 const connectionRegistry = new Map<PeerId, ConnectionHandle>();
 /** Raw ws handles, kept alongside so HTTP handlers can introspect. */
 const wsByPeer = new Map<PeerId, WsSocket>();
+/** Push tokens / subscriptions per peer. Populated by /admin/peers/:id/push. */
+const pushTokens = new Map<PeerId, {
+  apns?: string;
+  fcm?: string;
+  webpush?: { endpoint: string; keys: { p256dh: string; auth: string } };
+}>();
 
 const router = new Router({
   registry,
@@ -70,7 +95,7 @@ const router = new Router({
 });
 
 // ---------------------------------------------------------------------------
-// HTTP layer — /healthz, /metrics, 404.
+// HTTP layer — /healthz, /metrics, /admin/*, /push.
 // ---------------------------------------------------------------------------
 
 function buildHttpResponse(req: IncomingMessage): { status: number; body: string; contentType: string } | null {
@@ -82,9 +107,11 @@ function buildHttpResponse(req: IncomingMessage): { status: number; body: string
         status: 'ok',
         version: RELAY_VERSION,
         mode: RELAY_MODE,
+        mtlsMode: MTLS_MODE,
         ts: Date.now(),
         connectedPeers: connectionRegistry.size,
         cachedPeers: cache.size(),
+        pushProviders: PUSH_PROVIDERS,
       }),
     };
   }
@@ -102,6 +129,10 @@ function buildHttpResponse(req: IncomingMessage): { status: number; body: string
       '# TYPE agentwatch_relay_connected_peers gauge',
       `agentwatch_relay_connected_peers ${connectionRegistry.size}`,
       '',
+      '# HELP agentwatch_relay_cached_peers Distinct peers with buffered offline frames.',
+      '# TYPE agentwatch_relay_cached_peers gauge',
+      `agentwatch_relay_cached_peers ${cache.size()}`,
+      '',
     ].join('\n');
     return {
       status: 200,
@@ -110,6 +141,86 @@ function buildHttpResponse(req: IncomingMessage): { status: number; body: string
     };
   }
   return null;
+}
+
+/** Read the full body of an IncomingMessage as a UTF-8 string. */
+function readBody(req: IncomingMessage, maxBytes = 64 * 1024): Promise<string> {
+  return new Promise((resolve, reject) => {
+    let total = 0;
+    const chunks: Buffer[] = [];
+    req.on('data', (c: Buffer) => {
+      total += c.length;
+      if (total > maxBytes) {
+        reject(new Error('body too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+/** Send a JSON response. */
+function jsonResponse(res: ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(body));
+}
+
+/** Run the API-key middleware against a request. */
+function checkApiKey(req: IncomingMessage): { ok: true } | { ok: false; status: number; body: string } {
+  if (ADMIN_API_KEY.length === 0) {
+    // Dev mode — no key configured, no auth.
+    return { ok: true };
+  }
+  const url = req.url ?? '/';
+  // Mock a Request for requireApiKey — it only reads headers.
+  const fakeReq = new Request(`http://localhost${url}`, {
+    method: req.method ?? 'GET',
+    headers: new Headers(collectHeaders(req)),
+  });
+  const env: Env = {
+    AW_RELAY_MODE: RELAY_MODE,
+    AW_RELAY_VERSION: RELAY_VERSION,
+    AW_RELAY_API_KEY: ADMIN_API_KEY,
+  } as unknown as Env;
+  const result = requireApiKey(fakeReq, env);
+  if (result.ok) return { ok: true };
+  return { ok: false, status: 401, body: JSON.stringify({ ok: false, code: 'unauthorized' }) };
+}
+
+function collectHeaders(req: IncomingMessage): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [name, value] of Object.entries(req.headers)) {
+    if (typeof name !== 'string') continue;
+    if (Array.isArray(value)) {
+      out[name] = value[0] ?? '';
+    } else if (typeof value === 'string') {
+      out[name] = value;
+    }
+  }
+  return out;
+}
+
+/** Run the mTLS middleware against a request. */
+function checkMtls(req: IncomingMessage): { ok: true } | { ok: false; status: number; body: string } {
+  const url = req.url ?? '/';
+  // Build a Request object from Node's IncomingMessage.
+  const fakeReq = new Request(`http://localhost${url}`, {
+    method: req.method ?? 'GET',
+    headers: new Headers(collectHeaders(req)),
+  });
+  const result = verifyMtls(fakeReq, {
+    mode: MTLS_MODE,
+    ...(MTLS_ALLOWLIST.size > 0 ? { allowlist: MTLS_ALLOWLIST } : {}),
+  });
+  if (result.ok) return { ok: true };
+  return {
+    ok: false,
+    status: 403,
+    body: JSON.stringify({ ok: false, code: 'mTLS_failed', reason: result.reason ?? 'unknown' }),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -222,6 +333,8 @@ function sendErrorAndClose(
 export interface RunningServer {
   port: number;
   close(): Promise<void>;
+  /** Test-only: send a push to a specific peer (best-effort). */
+  pushToPeer(peerId: PeerId, payload: { title: string; body: string }): Promise<boolean>;
 }
 
 /**
@@ -229,15 +342,81 @@ export interface RunningServer {
  * process down cleanly (used by tests + a future CLI).
  */
 export async function startServer(port = Number(process.env['PORT'] ?? 8787)): Promise<RunningServer> {
-  const httpServer: Server = createServer((req, res) => {
-    const out = buildHttpResponse(req);
-    if (out === null) {
-      res.writeHead(404, { 'content-type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({ ok: false, code: 'not_found', message: `No route for ${req.method} ${req.url}` }));
-      return;
+  const httpServer: Server = createServer(async (req, res) => {
+    try {
+      const url = req.url ?? '/';
+      const method = req.method ?? 'GET';
+
+      // /healthz + /metrics: no auth.
+      if (url === '/healthz' || url === '/metrics') {
+        const out = buildHttpResponse(req);
+        if (out !== null) {
+          res.writeHead(out.status, { 'content-type': out.contentType });
+          res.end(out.body);
+          return;
+        }
+      }
+
+      // /admin/* requires API key.
+      if (url.startsWith('/admin/')) {
+        const auth = checkApiKey(req);
+        if (!auth.ok) {
+          res.writeHead(auth.status, { 'content-type': 'application/json; charset=utf-8' });
+          res.end(auth.body);
+          return;
+        }
+        const body = await readBody(req).catch(() => '');
+        const result = await handleAdminRequest(url, method, body, {
+          registry,
+          cache,
+          connectionRegistry,
+          pushTokens,
+        });
+        res.writeHead(result.status, { 'content-type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify(result.body));
+        return;
+      }
+
+      // /push/*: internal API used by the daemon to trigger a wake.
+      // Authentication: mTLS when configured, else a shared secret
+      // header (`X-AW-Relay-Secret`) for self-host mode. The dev mode
+      // (no MTLS, no secret) is open-loop — production deployments
+      // MUST set AW_RELAY_MTLS_MODE=required.
+      if (url.startsWith('/push/')) {
+        if (MTLS_MODE !== 'disabled') {
+          const mtls = checkMtls(req);
+          if (!mtls.ok) {
+            res.writeHead(mtls.status, { 'content-type': 'application/json; charset=utf-8' });
+            res.end(mtls.body);
+            return;
+          }
+        }
+        const body = await readBody(req).catch(() => '');
+        const result = await handlePush(url, method, body);
+        res.writeHead(result.status, { 'content-type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify(result.body));
+        return;
+      }
+
+      // Fallback: wss upgrade or 404.
+      const out = buildHttpResponse(req);
+      if (out === null) {
+        res.writeHead(404, { 'content-type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, code: 'not_found', message: `No route for ${method} ${url}` }));
+        return;
+      }
+      res.writeHead(out.status, { 'content-type': out.contentType });
+      res.end(out.body);
+    } catch (err) {
+      // Last-resort guard.
+      console.error('[relay] http handler failed:', err);
+      try {
+        res.writeHead(500, { 'content-type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, code: 'internal_error', message: (err as Error).message }));
+      } catch {
+        // socket may be closed
+      }
     }
-    res.writeHead(out.status, { 'content-type': out.contentType });
-    res.end(out.body);
   });
 
   const wss = new WebSocketServer({ server: httpServer, path: '/ws' });
@@ -249,6 +428,7 @@ export async function startServer(port = Number(process.env['PORT'] ?? 8787)): P
       const addr = httpServer.address();
       const bound = typeof addr === 'object' && addr !== null ? addr.port : port;
       console.log(`[relay] listening on :${bound}`);
+      console.log(`[relay] mode=${RELAY_MODE} mTLS=${MTLS_MODE} push=${PUSH_PROVIDERS.join(',')}`);
       resolve({
         port: bound,
         close: () =>
@@ -259,9 +439,72 @@ export async function startServer(port = Number(process.env['PORT'] ?? 8787)): P
               httpServer.close(() => done());
             });
           }),
+        pushToPeer: async (peerId, payload) => {
+          const tokens = pushTokens.get(peerId);
+          if (tokens === undefined) return false;
+          return dispatchPush(peerId, tokens, payload.title, payload.body);
+        },
       });
     });
   });
+}
+
+// ---------------------------------------------------------------------------
+// /push/* — wake-up API
+// ---------------------------------------------------------------------------
+
+async function handlePush(
+  url: string,
+  method: string,
+  body: string,
+): Promise<{ status: number; body: unknown }> {
+  if (url === '/push' && method === 'POST') {
+    let parsed: { peerId?: string; title?: string; body?: string };
+    try {
+      parsed = JSON.parse(body) as typeof parsed;
+    } catch {
+      return { status: 400, body: { ok: false, code: 'bad_request', message: 'body must be JSON' } };
+    }
+    if (typeof parsed.peerId !== 'string' || typeof parsed.title !== 'string' || typeof parsed.body !== 'string') {
+      return { status: 400, body: { ok: false, code: 'bad_request', message: 'peerId, title, body are required' } };
+    }
+    const tokens = pushTokens.get(parsed.peerId as PeerId);
+    if (tokens === undefined) {
+      return { status: 404, body: { ok: false, code: 'no_push_tokens' } };
+    }
+    const ok = await dispatchPush(parsed.peerId as PeerId, tokens, parsed.title, parsed.body);
+    return { status: ok ? 200 : 502, body: { ok } };
+  }
+  return { status: 404, body: { ok: false, code: 'not_found', message: `No push route for ${method} ${url}` } };
+}
+
+async function dispatchPush(
+  peerId: PeerId,
+  tokens: NonNullable<ReturnType<typeof pushTokens.get>>,
+  title: string,
+  body: string,
+): Promise<boolean> {
+  // Best-effort: try every configured provider in turn; return true
+  // once any of them succeeds. Log failures.
+  if (tokens.apns) {
+    const apnsPayload: ApnsPayload = { alert: { title, body } };
+    const r = await sendApns(peerId, tokens.apns, apnsPayload, process.env as unknown as Env);
+    if (r.ok) return true;
+    console.warn('[relay] apns push failed:', r.reason);
+  }
+  if (tokens.fcm) {
+    const fcmPayload: FcmPayload = { title, body };
+    const r = await sendFcm(peerId, tokens.fcm, fcmPayload, process.env as unknown as Env);
+    if (r.ok) return true;
+    console.warn('[relay] fcm push failed:', r.reason);
+  }
+  if (tokens.webpush) {
+    const webPayload: WebPushPayload = { title, body, ttl: 60 };
+    const r = await sendWebPush(peerId, tokens.webpush, webPayload, process.env as unknown as Env);
+    if (r.ok) return true;
+    console.warn('[relay] webpush failed:', r.reason);
+  }
+  return false;
 }
 
 // Export a serializer for tests that want to round-trip a frame.

@@ -67,6 +67,15 @@ $RECYCLE.BIN/
 *.sublime-project
 *.sublime-workspace
 
+# ===== Accidentally-named files (Windows path typed as filename) =====
+# Block any file at the repo root that starts with a drive letter (C:, D: ...)
+# and uses \\ or : as a separator — this catches the common
+# "typed C:\Users\... as a filename" mistake.
+/[CD]:*
+# Block known_hosts / ssh artifacts leaking into the workspace
+known_hosts
+*.known_hosts
+
 # ===== AgentWatch-specific =====
 # Daemon runtime
 .agentwatch/
@@ -77,6 +86,7 @@ policy.local.json
 # Logs
 *.log
 logs/
+tmp-*.log
 .pnpm-debug.log*
 
 # iOS / Xcode (relative to packages/)

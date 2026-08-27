@@ -20,6 +20,12 @@ declare global {
     /** Optional: push provider chain, e.g. 'apns,webpush'. RFC §6.3. */
     AW_RELAY_PUSH_PROVIDER?: string;
 
+    /**
+     * Durable Object binding that owns the per-peer connection map.
+     * Absent in self-host mode; present in the Cloud build.
+     */
+    ROUTE_OBJECT?: DurableObjectNamespace;
+
     // -------------------------------------------------------------------------
     // KV / D1 bindings — intentionally NOT declared in v0.1 α. When wired in
     // v0.2, uncomment:

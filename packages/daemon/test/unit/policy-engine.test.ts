@@ -8,7 +8,7 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { PolicyEngine, PolicyVerdict } from '../../src/policy/policy-engine.js';
+import { PolicyEngine, PolicyVerdict, type PolicyDecision } from '../../src/policy/policy-engine.js';
 import type { PermissionRequest } from '../../src/adapter/base.js';
 
 function makeRequest(): PermissionRequest {
@@ -68,13 +68,63 @@ describe('policy/policy-engine — v0.1 α surface', () => {
     expect(loaded.alwaysAllow).toHaveLength(1);
   });
 
-  it('evaluate() throws in v0.1 α', async () => {
-    await expect(engine.evaluate(makeRequest())).rejects.toThrow(
-      /not implemented in v0\.1 α/,
-    );
+  it('evaluate() returns PROMPT for default policy (low risk)', async () => {
+    const result = await engine.evaluate(makeRequest());
+    expect(result.verdict).toBe(PolicyVerdict.PROMPT);
+    expect(result.matchedRule).toBeUndefined();
   });
 
-  it.todo('always-allow regex matches a Bash preview (v0.2 β)');
-  it.todo('critical risk → deny without prompting (v0.2 β)');
-  it.todo('always-allow emits an audit entry (v0.2 β)');
+  it('always-allow regex matches a Bash preview and returns ALWAYS_ALLOW', async () => {
+    await engine.addAlwaysAllow({
+      tool: 'Bash',
+      pattern: '^ls',
+      scope: 'session',
+    });
+    const req = { ...makeRequest(), preview: 'ls -la' };
+    const result = await engine.evaluate(req);
+    expect(result.verdict).toBe(PolicyVerdict.ALWAYS_ALLOW_THIS_SESSION);
+    expect(result.matchedRule?.pattern).toBe('^ls');
+    expect(result.decision.decision).toBe('allow');
+  });
+
+  it('critical risk → deny without prompting (byRisk)', async () => {
+    await engine.save({
+      ...engine.defaultPolicy(),
+      byRisk: {
+        low: PolicyVerdict.PROMPT,
+        medium: PolicyVerdict.PROMPT,
+        high: PolicyVerdict.DENY,
+        critical: PolicyVerdict.DENY,
+      },
+      alwaysAllow: [],
+    });
+    const req = { ...makeRequest(), risk: 'critical' as const };
+    const result = await engine.evaluate(req);
+    expect(result.verdict).toBe(PolicyVerdict.DENY);
+    expect(result.decision.decision).toBe('deny');
+  });
+
+  it('removeAlwaysAllow removes a rule', async () => {
+    await engine.addAlwaysAllow({ tool: 'Bash', pattern: '^ls', scope: 'session' });
+    await engine.removeAlwaysAllow('Bash', '^ls');
+    const req = { ...makeRequest(), preview: 'ls -la' };
+    const result = await engine.evaluate(req);
+    expect(result.verdict).toBe(PolicyVerdict.PROMPT);
+  });
+
+  it('save() rejects a non-v1 policy', async () => {
+    await expect(
+      engine.save({ ...engine.defaultPolicy(), version: 2 as unknown as 1 }),
+    ).rejects.toThrow(/unsupported version/);
+  });
+
+  it('always-allow emits a decision audit event', async () => {
+    const events: PolicyDecision[] = [];
+    engine.on('decision', (d) => events.push(d));
+    await engine.addAlwaysAllow({ tool: 'Bash', pattern: '^ls', scope: 'session' });
+    const req = { ...makeRequest(), preview: 'ls -la' };
+    await engine.evaluate(req);
+    expect(events).toHaveLength(1);
+    expect(events[0]!.verdict).toBe(PolicyVerdict.ALWAYS_ALLOW_THIS_SESSION);
+  });
 });
