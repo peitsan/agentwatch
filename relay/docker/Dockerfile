@@ -10,7 +10,7 @@
 # server is implemented.
 
 # ---- stage 1: build --------------------------------------------------------
-FROM node:22-alpine AS build
+FROM node:25-alpine AS build
 WORKDIR /app
 
 # Copy only manifest first for layer caching.
@@ -28,7 +28,7 @@ COPY worker-configuration.d.ts ./worker-configuration.d.ts
 # RUN npx wrangler deploy --outdir=dist --dry-run --out=dist
 
 # ---- stage 2: runtime ------------------------------------------------------
-FROM node:22-alpine AS run
+FROM node:25-alpine AS run
 WORKDIR /app
 
 # Run as non-root.
